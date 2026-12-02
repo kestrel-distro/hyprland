@@ -298,9 +298,17 @@ int main(int argc, char** argv) {
     // kernel. Re-applied once after startup so threads created during
     // compositor init are covered too.
     KestrelHint::setProcess(1);
+    // Threads created after this point - aquamarine's DRM event thread, the
+    // PipeWire and portal threads - do not inherit a per-task hint, so the
+    // whole process is re-hinted on a slow cadence. That is the dependency
+    // bridge: the libraries' threads land in the desktop class without any of
+    // those libraries knowing about Kestrel.
     std::thread([] {
-        std::this_thread::sleep_for(std::chrono::seconds(2));
-        KestrelHint::setProcess(1);
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            KestrelHint::setProcess(1);
+            std::this_thread::sleep_for(std::chrono::seconds(28));
+        }
     }).detach();
 
     if (verifyConfig) {
