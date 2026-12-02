@@ -332,8 +332,21 @@ int main(int argc, char** argv) {
         constexpr int  IDLE_SECONDS  = 120;
         constexpr int  COOLOFF       = 300;
         constexpr int  FRAMES_PER_POLL_IDLE = 2;
-        auto           reclaimSelf   = reinterpret_cast<long (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_reclaim_self"));
-        auto           trimHeap      = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_trim"));
+        // The library is not a link-time dependency of the compositor: resolve
+        // it from the process if something already loaded it, otherwise open it
+        // by name. A system without libkestrel-hint simply keeps the old
+        // behaviour.
+        auto resolve = [](const char* name) -> void* {
+            void* sym = dlsym(RTLD_DEFAULT, name);
+            if (sym)
+                return sym;
+            static void* handle = dlopen("libkestrel-hint.so.1", RTLD_LAZY | RTLD_LOCAL);
+            if (!handle)
+                handle = dlopen("libkestrel-hint.so", RTLD_LAZY | RTLD_LOCAL);
+            return handle ? dlsym(handle, name) : nullptr;
+        };
+        auto           reclaimSelf   = reinterpret_cast<long (*)(void)>(resolve("kestrel_reclaim_self"));
+        auto           trimHeap      = reinterpret_cast<int (*)(void)>(resolve("kestrel_trim"));
         if (!reclaimSelf)
             return;
 
