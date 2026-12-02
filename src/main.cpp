@@ -7,12 +7,15 @@
 #include "ipc/s1/S1.hpp"
 #include "helpers/env/Env.hpp"
 #include "kestrel/KestrelHint.hpp"
+#include "render/Renderer.hpp"
 
 #include <csignal>
 #include <cstdio>
 #include <chrono>
 #include <thread>
 #include <hyprutils/string/String.hpp>
+
+#include <dlfcn.h>
 #include <hyprutils/memory/Casts.hpp>
 #include <print>
 using namespace Hyprutils::String;
@@ -308,6 +311,51 @@ int main(int argc, char** argv) {
     LOG(Log::DEBUG, "Hyprland init finished.");
 
     // If all's good to go, start.
+    // Kestrel: page the compositor's own cold heap out while nobody is
+    // animating. process_madvise across processes is refused under yama scope
+    // 1, and a daemon would need CAP_SYS_NICE, so the compositor reclaims
+    // itself: a thread samples the presented-frame counter and, after 90 s
+    // without a frame, pages out its private anonymous mappings and trims the
+    // heap. Nothing is dropped; the pages come back on the next touch.
+    std::thread([] {
+        constexpr int POLL_SECONDS   = 10;
+        constexpr int IDLE_SECONDS   = 90;
+        constexpr int COOLOFF        = 300;
+        auto          reclaimSelf    = reinterpret_cast<long (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_reclaim_self"));
+        auto          trimHeap       = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_trim"));
+        if (!reclaimSelf)
+            return;
+
+        uint64_t lastFrames   = 0;
+        int      idleFor      = 0;
+        int      sinceReclaim = COOLOFF;
+
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::seconds(POLL_SECONDS));
+            if (!g_pHyprRenderer)
+                continue;
+
+            const uint64_t frames = g_pHyprRenderer->m_kestrelFrameCounter.load(std::memory_order_relaxed);
+            if (frames != lastFrames) {
+                lastFrames = frames;
+                idleFor    = 0;
+            } else {
+                idleFor += POLL_SECONDS;
+            }
+            sinceReclaim += POLL_SECONDS;
+
+            if (idleFor < IDLE_SECONDS || sinceReclaim < COOLOFF)
+                continue;
+
+            const long paged = reclaimSelf();
+            if (trimHeap)
+                trimHeap();
+            LOG(Log::DEBUG, "Kestrel: idle reclaim paged out {} MB", paged / (1024 * 1024));
+            sinceReclaim = 0;
+            idleFor      = 0;
+        }
+    }).detach();
+
     g_pCompositor->startCompositor();
 
     g_pCompositor->cleanup();

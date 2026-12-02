@@ -2277,6 +2277,7 @@ void IHyprRenderer::renderMirrored(CRenderContext& ctx) {
 }
 
 void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
+    m_kestrelFrameCounter.fetch_add(1, std::memory_order_relaxed);
     if (m_renderingMonitor || m_context.active() || !pMonitor)
         return;
 

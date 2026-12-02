@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "../defines.hpp"
 #include <cstdint>
 #include <hyprgraphics/color/Color.hpp>
@@ -93,6 +95,10 @@ namespace Render {
         WP<Render::GL::CHyprOpenGLImpl> glBackend();
 
         void                            renderMonitor(PHLMONITOR pMonitor, bool commit = true);
+
+        // Kestrel: bumped for every presented frame so the idle reclaimer in
+        // main.cpp can tell "nothing is animating" from "user is working".
+        std::atomic<uint64_t>           m_kestrelFrameCounter{0};
         void                            arrangeLayersForMonitor(const MONITORID&);
         void                            damageSurface(SP<CWLSurfaceResource>, double, double, double scale = 1.0);
         void                            damageWindow(PHLWINDOW, bool forceFull = false);

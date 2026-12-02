@@ -321,7 +321,7 @@ target_link_libraries(Hyprland hyprland_lib)
 
 target_include_directories(hyprland_lib PUBLIC ${deps_INCLUDE_DIRS} ${LUA_INCLUDE_DIRS})
 target_include_directories(Hyprland PUBLIC ${deps_INCLUDE_DIRS} ${LUA_INCLUDE_DIRS})
-target_link_libraries(hyprland_lib PRIVATE glaze::glaze)
+target_link_libraries(hyprland_lib PRIVATE glaze::glaze ${CMAKE_DL_LIBS})
 
 set(USE_GPROF OFF)
 
