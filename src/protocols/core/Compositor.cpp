@@ -685,12 +685,17 @@ void CWLSurfaceResource::commitState(SSurfaceState& state) {
     if (!state.updated.all && m_mapped)
         return;
 
+    if (m_mapped && m_current.texture && state.updated.bits.buffer && !state.buffer)
+        m_events.preUnmap.emit();
+
     auto lastTexture = m_current.texture;
     m_current.updateFrom(state);
 
     if (m_current.buffer) {
         if (m_current.buffer->isSynchronous())
             m_current.updateSynchronousTexture(lastTexture);
+        else if (state.updated.bits.buffer || state.updated.bits.colorRepresentation)
+            m_current.texture = m_current.buffer->textureFor(m_current.colorRepresentation);
 
         // if the surface is a cursor, update the shm buffer
         // TODO: don't update the entire texture
@@ -736,11 +741,11 @@ PImageDescription CWLSurfaceResource::getPreferredImageDescription() {
 
     auto parent = m_self;
     if (parent->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
-        auto subsurface = sc<CSubsurfaceRole*>(parent->m_role.get())->m_subsurface.lock();
-        parent          = subsurface->t1Parent();
+        const auto subsurface = sc<CSubsurfaceRole*>(parent->m_role.get())->m_subsurface.lock();
+        parent                = subsurface ? subsurface->t1Parent() : nullptr;
     }
     PHLMONITORREF monitor;
-    if (parent->m_enteredOutputs.size() == 1)
+    if (parent && parent->m_enteredOutputs.size() == 1)
         monitor = parent->m_enteredOutputs[0];
     else if (m_hlSurface.valid() && WINDOW)
         monitor = WINDOW->m_monitor;

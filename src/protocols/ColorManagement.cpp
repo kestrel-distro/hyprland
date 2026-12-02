@@ -303,6 +303,11 @@ CColorManagementSurface::CColorManagementSurface(SP<CWpColorManagementSurfaceV1>
     m_resource->setSetImageDescription([this](CWpColorManagementSurfaceV1* r, wl_resource* image_description, uint32_t render_intent) {
         LOG(Log::TRACE, "Set image description for surface={}, desc={}, intent={}", (uintptr_t)r, (uintptr_t)image_description, render_intent);
 
+        if (m_surface.expired()) {
+            r->error(WP_COLOR_MANAGEMENT_SURFACE_V1_ERROR_INERT, "Surface is inert");
+            return;
+        }
+
         const auto PO = sc<CWpImageDescriptionV1*>(wl_resource_get_user_data(image_description));
         if (!PO) { // FIXME check validity
             r->error(WP_COLOR_MANAGEMENT_SURFACE_V1_ERROR_IMAGE_DESCRIPTION, "Image description creation failed");
@@ -320,11 +325,22 @@ CColorManagementSurface::CColorManagementSurface(SP<CWpColorManagementSurfaceV1>
             return;
         }
 
+        if (!imageDescription->get()->m_settings) {
+            r->error(WP_COLOR_MANAGEMENT_SURFACE_V1_ERROR_IMAGE_DESCRIPTION, "Image description is not ready");
+            return;
+        }
+
         setHasImageDescription(true);
         m_imageDescription = imageDescription->get()->m_settings;
     });
     m_resource->setUnsetImageDescription([this](CWpColorManagementSurfaceV1* r) {
         LOG(Log::TRACE, "Unset image description for surface={}", (uintptr_t)r);
+
+        if (m_surface.expired()) {
+            r->error(WP_COLOR_MANAGEMENT_SURFACE_V1_ERROR_INERT, "Surface is inert");
+            return;
+        }
+
         m_imageDescription = getDefaultImageDescription();
         setHasImageDescription(false);
     });
@@ -383,6 +399,11 @@ bool CColorManagementSurface::isWindowsScRGB() {
     return m_imageDescription->value().primariesNamed == CM_PRIMARIES_SRGB && m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_EXT_LINEAR;
 }
 
+bool CColorManagementSurface::isScanoutable() {
+    const auto TF = m_imageDescription->value().transferFunction;
+    return TF != CM_TRANSFER_FUNCTION_EXT_LINEAR && TF != CM_TRANSFER_FUNCTION_HLG;
+}
+
 CColorManagementFeedbackSurface::CColorManagementFeedbackSurface(SP<CWpColorManagementSurfaceFeedbackV1> resource, SP<CWLSurfaceResource> surface_) :
     m_surface(surface_), m_resource(resource) {
     if UNLIKELY (!good())
@@ -418,6 +439,7 @@ CColorManagementFeedbackSurface::CColorManagementFeedbackSurface(SP<CWpColorMana
 
         RESOURCE->m_self     = RESOURCE;
         RESOURCE->m_settings = m_surface->getPreferredImageDescription();
+        m_currentPreferredId = RESOURCE->m_settings->id();
 
         RESOURCE->sendMaybeReady();
     });
@@ -463,6 +485,8 @@ void CColorManagementFeedbackSurface::onPreferredChanged() {
     if (m_surface->m_enteredOutputs.size() == 1) {
         const auto newId = m_surface->getPreferredImageDescription()->id();
         if (m_currentPreferredId != newId) {
+            m_currentPreferredId = newId;
+
             const uint32_t lo = sc<uint32_t>(newId & 0xFFFFFFFF);
             const uint32_t hi = sc<uint32_t>(newId >> 32);
             if (m_resource->version() > 1)
@@ -549,8 +573,7 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
     m_resource->setCreate([this](CWpImageDescriptionCreatorParamsV1* r, uint32_t id) {
         LOG(Log::TRACE, "Create image description from params for id {}", id);
 
-        // FIXME actually check completeness
-        if (!m_valuesSet) {
+        if (!(m_valuesSet & (PC_TF | PC_TF_POWER)) || !(m_valuesSet & PC_PRIMARIES)) {
             r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INCOMPLETE_SET, "Missing required settings");
             return;
         }
@@ -565,10 +588,6 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
         }
 
         // FIXME actually check support
-        if (!m_valuesSet) {
-            RESOURCE->resource()->sendFailed(WP_IMAGE_DESCRIPTION_V1_CAUSE_UNSUPPORTED, "unsupported");
-            return;
-        }
 
         if ((m_valuesSet & PC_TF) && !(m_valuesSet & PC_LUMINANCES)) {
             m_settings.luminances = {
@@ -577,6 +596,9 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
                 .reference = m_settings.getTFRefLuminance(),
             };
         }
+        // "With transfer_function.st2084_pq the given 'max_lum' value is ignored, and 'max_lum' is taken as 'min_lum' + 10000 cd/m²."
+        if ((m_valuesSet & PC_LUMINANCES) && m_settings.transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ)
+            m_settings.luminances.max = sc<uint32_t>(m_settings.luminances.min + HDR_MAX_LUMINANCE);
 
         RESOURCE->m_self     = RESOURCE;
         RESOURCE->m_settings = CImageDescription::from(m_settings);
@@ -762,6 +784,12 @@ CColorManagementImageDescription::CColorManagementImageDescription(SP<CWpImageDe
 
     m_resource->setGetInformation([this](CWpImageDescriptionV1* r, uint32_t id) {
         LOG(Log::TRACE, "Get image information for image={}, id={}", (uintptr_t)r, id);
+
+        if (!m_settings) {
+            r->error(WP_IMAGE_DESCRIPTION_V1_ERROR_NOT_READY, "Image description is not ready");
+            return;
+        }
+
         if (!m_allowGetInformation) {
             r->error(WP_IMAGE_DESCRIPTION_V1_ERROR_NO_INFORMATION, "Image descriptions doesn't allow get_information request");
             return;

@@ -1,4 +1,5 @@
 #include "Subsurface.hpp"
+#include "../../render/SurfaceGeometry.hpp"
 #include "../state/FocusState.hpp"
 #include "window/Window.hpp"
 #include "../../config/ConfigValue.hpp"
@@ -216,13 +217,16 @@ void CSubsurface::onCommit() {
     if (!m_windowParent.expired() && (!m_windowParent->mapped() || !m_windowParent->m_workspace->visible())) {
         m_lastSize = m_wlSurface->resource()->m_current.size;
 
-        static auto PLOGDAMAGE = CConfigValue<Config::INTEGER>("debug:log_damage");
+        static auto PLOGDAMAGE = CConfigValue<Config::BOOL>("debug:log_damage");
         if (*PLOGDAMAGE)
             LOG(Log::DEBUG, "Refusing to commit damage from a subsurface of {} because it's invisible.", m_windowParent.lock());
         return;
     }
 
     const auto COORDS = coordsGlobal();
+
+    // damageSurface consumes damage, so snapshot it for the tearing check below
+    const bool HADDAMAGE = !m_wlSurface->resource()->m_current.damage.empty() || !m_wlSurface->resource()->m_current.bufferDamage.empty();
 
     g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
 
@@ -239,6 +243,10 @@ void CSubsurface::onCommit() {
         m_lastSize     = m_wlSurface->resource()->m_current.size;
         m_lastPosition = m_subsurface->m_position;
     }
+
+    // tearing: if we are the solitary resource (e.g. wine wayland), our commits drive torn repaints
+    if (const auto PWINDOW = m_windowParent.lock(); PWINDOW && PWINDOW->getSolitaryResource() == m_wlSurface->resource())
+        PWINDOW->tearOnSurfaceCommit(m_wlSurface->resource(), HADDAMAGE);
 }
 
 void CSubsurface::onDestroy() {
@@ -332,6 +340,10 @@ Vector2D CSubsurface::coordsGlobal() const {
         coords += m_layerSurfaceParent->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 
     return coords;
+}
+
+Vector2D CSubsurface::renderScale() const {
+    return Render::windowSubsurfaceScale(m_windowParent.lock());
 }
 
 void CSubsurface::initExistingSubsurfaces(SP<CWLSurfaceResource> pSurface) {

@@ -41,6 +41,7 @@ namespace Monitor {
     class CMonitorResources;
     class CMonitorFrameScheduler;
     class COutputCommitCoordinator;
+    class CMonitorWindowTransaction;
     class CMonitor;
 
     class CMonitorState {
@@ -138,6 +139,7 @@ namespace Monitor {
 
         UP<CMonitorFrameScheduler>     m_frameScheduler;
         UP<COutputCommitCoordinator>   m_commitCoordinator;
+        UP<CMonitorWindowTransaction>  m_windowTransaction;
 
         // mirroring
         PHLMONITORREF              m_mirrorOf;
@@ -191,6 +193,7 @@ namespace Monitor {
             CSignalT<>                disconnect;
             CSignalT<>                dpmsChanged;
             CSignalT<>                modeChanged;
+            CSignalT<>                imageDescriptionChanged;
             CSignalT<Time::steady_tp> presented;
         } m_events;
 
@@ -214,7 +217,7 @@ namespace Monitor {
             DS_BLOCK_FAILED    = (1 << 11),
             DS_BLOCK_CM        = (1 << 12),
 
-            DS_CHECKS_COUNT = 14,
+            DS_CHECKS_COUNT = 13,
         };
 
         // keep in sync with socket1 output
@@ -361,6 +364,7 @@ namespace Monitor {
         PHLWINDOWREF                        m_autoHDRWindow;
         bool                                m_needsHDRupdate         = false;
         bool                                m_hdrMetadataFromSurface = false;
+        PHLWINDOWREF                        m_hdrMetadataWindow;
 
         std::optional<dev_t>                m_cachedAllocatorDRMDev;
         std::optional<dev_t>                m_cachedCompositorDRMDev;
@@ -396,6 +400,7 @@ namespace Monitor {
         void                scheduleModeRetry();
         void                clearModeRetry();
         void                updateVCGTRamps();
+        void                onImageDescriptionChanged();
         bool                trySetFormat(std::span<const uint32_t> formats);
 
         bool                m_doneScheduled  = false;

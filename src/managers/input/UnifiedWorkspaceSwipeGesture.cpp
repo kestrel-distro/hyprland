@@ -1,11 +1,10 @@
 #include "UnifiedWorkspaceSwipeGesture.hpp"
 
-#include "../../Compositor.hpp"
-#include "../../state/WorkspaceState.hpp"
+#include "InputManager.hpp"
 #include "../../state/workspace/Resolver.hpp"
+#include "../../state/workspace/State.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../render/Renderer.hpp"
-#include "InputManager.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../managers/fullscreen/FullscreenController.hpp"
@@ -220,11 +219,11 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
     }
 
     static auto  PSWIPEDIST             = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_distance");
-    static auto  PSWIPENEW              = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_create_new");
-    static auto  PSWIPEDIRLOCK          = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_direction_lock");
+    static auto  PSWIPENEW              = CConfigValue<Config::BOOL>("gestures:workspace_swipe_create_new");
+    static auto  PSWIPEDIRLOCK          = CConfigValue<Config::BOOL>("gestures:workspace_swipe_direction_lock");
     static auto  PSWIPEDIRLOCKTHRESHOLD = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_direction_lock_threshold");
-    static auto  PSWIPEFOREVER          = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_forever");
-    static auto  PSWIPEUSER             = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_use_r");
+    static auto  PSWIPEFOREVER          = CConfigValue<Config::BOOL>("gestures:workspace_swipe_forever");
+    static auto  PSWIPEUSER             = CConfigValue<Config::BOOL>("gestures:workspace_swipe_use_r");
     static auto  PWORKSPACEGAP          = CConfigValue<Config::INTEGER>("general:gaps_workspaces");
 
     const auto   SWIPEDISTANCE = std::clamp(*PSWIPEDIST, sc<int64_t>(1LL), sc<int64_t>(UINT32_MAX));
@@ -235,7 +234,7 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
     const double d             = m_delta - delta;
     m_delta                    = delta;
 
-    m_avgSpeed = (m_avgSpeed * m_speedPoints + abs(d)) / (m_speedPoints + 1);
+    m_avgSpeed = ((m_avgSpeed * m_speedPoints) + abs(d)) / (m_speedPoints + 1);
     m_speedPoints++;
 
     auto workspaceLeft  = State::Workspace::resolver()->getWorkspaceTargetFromString((*PSWIPEUSER ? "r-1" : "m-1"), m_monitor.lock());
@@ -295,10 +294,10 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
         setPreviewAlpha(PWORKSPACE, 1.f);
 
         if (VERTANIMS) {
-            setPreviewOffset(PWORKSPACE, Vector2D(0.0, ((-m_delta) / SWIPEDISTANCE) * YDISTANCE - YDISTANCE));
+            setPreviewOffset(PWORKSPACE, Vector2D(0.0, (((-m_delta) / SWIPEDISTANCE) * YDISTANCE) - YDISTANCE));
             setPreviewOffset(m_workspaceBegin, Vector2D(0.0, ((-m_delta) / SWIPEDISTANCE) * YDISTANCE));
         } else {
-            setPreviewOffset(PWORKSPACE, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE - XDISTANCE, 0.0));
+            setPreviewOffset(PWORKSPACE, Vector2D((((-m_delta) / SWIPEDISTANCE) * XDISTANCE) - XDISTANCE, 0.0));
             setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
         }
 
@@ -325,10 +324,10 @@ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
         setPreviewAlpha(PWORKSPACE, 1.f);
 
         if (VERTANIMS) {
-            setPreviewOffset(PWORKSPACE, Vector2D(0.0, ((-m_delta) / SWIPEDISTANCE) * YDISTANCE + YDISTANCE));
+            setPreviewOffset(PWORKSPACE, Vector2D(0.0, (((-m_delta) / SWIPEDISTANCE) * YDISTANCE) + YDISTANCE));
             setPreviewOffset(m_workspaceBegin, Vector2D(0.0, ((-m_delta) / SWIPEDISTANCE) * YDISTANCE));
         } else {
-            setPreviewOffset(PWORKSPACE, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE + XDISTANCE, 0.0));
+            setPreviewOffset(PWORKSPACE, Vector2D((((-m_delta) / SWIPEDISTANCE) * XDISTANCE) + XDISTANCE, 0.0));
             setPreviewOffset(m_workspaceBegin, Vector2D(((-m_delta) / SWIPEDISTANCE) * XDISTANCE, 0.0));
         }
 
@@ -371,8 +370,8 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
     static auto PSWIPEPERC    = CConfigValue<Config::FLOAT>("gestures:workspace_swipe_cancel_ratio");
     static auto PSWIPEDIST    = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_distance");
     static auto PSWIPEFORC    = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_min_speed_to_force");
-    static auto PSWIPENEW     = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_create_new");
-    static auto PSWIPEUSER    = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_use_r");
+    static auto PSWIPENEW     = CConfigValue<Config::BOOL>("gestures:workspace_swipe_create_new");
+    static auto PSWIPEUSER    = CConfigValue<Config::BOOL>("gestures:workspace_swipe_use_r");
     static auto PWORKSPACEGAP = CConfigValue<Config::INTEGER>("general:gaps_workspaces");
     const auto  ANIMSTYLE     = m_workspaceBegin->m_renderOffset->getStyle();
     const bool  VERTANIMS     = ANIMSTYLE == "slidevert" || ANIMSTYLE.starts_with("slidefadevert");

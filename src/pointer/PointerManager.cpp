@@ -89,6 +89,8 @@ CPointerManager::CPointerManager() {
         onMonitorLayoutChange();
 
         monitor->m_events.modeChanged.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
+        // the hw cursor buffer is encoded for the old description
+        monitor->m_events.imageDescriptionChanged.listenStatic([this] { g_pEventLoopManager->doLater([this]() { updateCursorBackend(); }); });
         monitor->m_events.disconnect.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
         monitor->m_events.destroy.listenStatic([this] {
             if (g_pCompositor && !g_pCompositor->m_isShuttingDown)
@@ -141,9 +143,13 @@ void CPointerManager::unlockSoftwareForMonitor(PHLMONITOR mon) {
         updateCursorBackend();
 }
 
+bool CPointerManager::isCursorOn(const SP<SMonitorPointerState>& state) {
+    return hasCursor() && !state->box.intersection(CBox{{}, state->monitor->m_size}).empty();
+}
+
 bool CPointerManager::softwareLockedFor(PHLMONITOR mon) {
     auto const state = stateFor(mon);
-    return state->softwareLocks > 0 || (state->hardwareFailed && hasCursor() && g_pHyprRenderer->shouldRenderCursor());
+    return state->softwareLocks > 0 || (state->hardwareFailed && isCursorOn(state) && g_pHyprRenderer->shouldRenderCursor());
 }
 
 bool CPointerManager::hasVisibleHWCursor(PHLMONITOR pMonitor) {
@@ -410,7 +416,7 @@ void CPointerManager::updateCursorBackend() {
             continue;
         }
 
-        const auto CROSSES = hasCursor() && !state->box.intersection(CBox{{}, m->m_size}).empty();
+        const auto CROSSES = isCursorOn(state);
 
         // previous display manager might have left a cursor on the plane.
         // so clear the plane once, even if we never have set it ourselves.
@@ -551,6 +557,12 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     static auto PCPUBUFFER = CConfigValue<Config::INTEGER>("cursor:use_cpu_buffer");
 
     const bool  shouldUseCpuBuffer = *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && g_pHyprRenderer->isNvidia());
+
+    // CPU buffers aren't color managed, and sRGB values are blinding on a PQ output
+    if (shouldUseCpuBuffer && state->monitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ) {
+        LOG(Log::TRACE, "CPU cursor buffers can't be used in HDR, falling back to sw");
+        return nullptr;
+    }
 
     if (maxSize == Vector2D{} || cursorSize.x <= 0 || cursorSize.y <= 0) {
         LOG(Log::TRACE, "hardware cursor has zero max size {}, current {}", maxSize, cursorSize);
@@ -730,6 +742,11 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     finishing = true;
     g_pHyprRenderer->endRender();
 
+    // a nested backend hands the buffer to its host right away, which samples it only once.
+    // without submitting, the host finds no fence to wait on and is left with the previous image.
+    if (state->monitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_WAYLAND)
+        g_pHyprRenderer->submitImplicitSync();
+
     return buf;
 }
 
@@ -772,7 +789,7 @@ void CPointerManager::renderSoftwareCursorsFor(Render::CRenderContext& ctx, PHLM
     data.tex = texture;
     data.box = box.round();
 
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
+    Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 
     // to erase the leftover in updateCursorBackend()
     if (!screencopy) {
@@ -1072,7 +1089,7 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
     if (!pointer)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::INTEGER>("misc:mouse_move_enables_dpms");
+    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
 
     //
     auto listener = m_pointerListeners.emplace_back(makeShared<SPointerListener>());
@@ -1166,7 +1183,7 @@ void CPointerManager::attachTouch(SP<ITouch> touch) {
     if (!touch)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::INTEGER>("misc:mouse_move_enables_dpms");
+    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
 
     //
     auto listener = m_touchListeners.emplace_back(makeShared<STouchListener>());
@@ -1205,7 +1222,7 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
     if (!tablet)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::INTEGER>("misc:mouse_move_enables_dpms");
+    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
 
     //
     auto listener = m_tabletListeners.emplace_back(makeShared<STabletListener>());

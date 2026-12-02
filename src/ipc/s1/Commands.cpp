@@ -30,6 +30,7 @@ using namespace Hyprutils::String;
 #include <aquamarine/input/Input.hpp>
 
 #include "../../config/shared/complex/ComplexDataTypes.hpp"
+#include "../../config/shared/complex/CornersData.hpp"
 #include "../../config/lua/ConfigManager.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../config/shared/parserUtils/ParserUtils.hpp"
@@ -891,10 +892,11 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
                 R"#(    {{
         "address": "0x{:x}",
         "name": "{}",
+        "sysname": "{}",
         "defaultSpeed": {:.5f},
         "scrollFactor": {:.2f}
     }},)#",
-                rc<uintptr_t>(m.get()), escapeJSONStrings(m->m_hlName),
+                rc<uintptr_t>(m.get()), escapeJSONStrings(m->m_hlName), escapeJSONStrings(m->m_sysname),
                 m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f, m->m_scrollFactor.value_or(-1));
         }
 
@@ -910,6 +912,7 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
                 R"#(    {{
         "address": "0x{:x}",
         "name": "{}",
+        "sysname": "{}",
         "rules": "{}",
         "model": "{}",
         "layout": "{}",
@@ -921,9 +924,10 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
         "numLock": {},
         "main": {}
     }},)#",
-                rc<uintptr_t>(k.get()), escapeJSONStrings(k->m_hlName), escapeJSONStrings(k->m_currentRules.rules), escapeJSONStrings(k->m_currentRules.model),
-                escapeJSONStrings(k->m_currentRules.layout), escapeJSONStrings(k->m_currentRules.variant), escapeJSONStrings(k->m_currentRules.options), KI, escapeJSONStrings(KM),
-                (getModState(k, XKB_MOD_NAME_CAPS) ? "true" : "false"), (getModState(k, XKB_MOD_NAME_NUM) ? "true" : "false"), (k->m_active ? "true" : "false"));
+                rc<uintptr_t>(k.get()), escapeJSONStrings(k->m_hlName), escapeJSONStrings(k->m_sysname), escapeJSONStrings(k->m_currentRules.rules),
+                escapeJSONStrings(k->m_currentRules.model), escapeJSONStrings(k->m_currentRules.layout), escapeJSONStrings(k->m_currentRules.variant),
+                escapeJSONStrings(k->m_currentRules.options), KI, escapeJSONStrings(KM), (getModState(k, XKB_MOD_NAME_CAPS) ? "true" : "false"),
+                (getModState(k, XKB_MOD_NAME_NUM) ? "true" : "false"), (k->m_active ? "true" : "false"));
         }
 
         trimTrailingComma(result);
@@ -936,21 +940,23 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
                 R"#(    {{
         "address": "0x{:x}",
         "type": "tabletPad",
+        "sysname": "{}",
         "belongsTo": {{
             "address": "0x{:x}",
             "name": "{}"
         }}
     }},)#",
-                rc<uintptr_t>(d.get()), rc<uintptr_t>(d->m_parent.get()), escapeJSONStrings(d->m_parent ? d->m_parent->m_hlName : ""));
+                rc<uintptr_t>(d.get()), escapeJSONStrings(d->m_sysname), rc<uintptr_t>(d->m_parent.get()), escapeJSONStrings(d->m_parent ? d->m_parent->m_hlName : ""));
         }
 
         for (auto const& d : g_pInputManager->m_tablets) {
             result += std::format(
                 R"#(    {{
         "address": "0x{:x}",
-        "name": "{}"
+        "name": "{}",
+        "sysname": "{}"
     }},)#",
-                rc<uintptr_t>(d.get()), escapeJSONStrings(d->m_hlName));
+                rc<uintptr_t>(d.get()), escapeJSONStrings(d->m_hlName), escapeJSONStrings(d->m_sysname));
         }
 
         for (auto const& d : g_pInputManager->m_tabletTools) {
@@ -971,9 +977,10 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
             result += std::format(
                 R"#(    {{
         "address": "0x{:x}",
-        "name": "{}"
+        "name": "{}",
+        "sysname": "{}"
     }},)#",
-                rc<uintptr_t>(d.get()), escapeJSONStrings(d->m_hlName));
+                rc<uintptr_t>(d.get()), escapeJSONStrings(d->m_hlName), escapeJSONStrings(d->m_sysname));
         }
 
         trimTrailingComma(result);
@@ -999,8 +1006,8 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
         result += "mice:\n";
 
         for (auto const& m : g_pInputManager->m_pointers) {
-            result += std::format("\tMouse at {:x}:\n\t\t{}\n\t\t\tdefault speed: {:.5f}\n\t\t\tscroll factor: {:.2f}\n", rc<uintptr_t>(m.get()), m->m_hlName,
-                                  (m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f),
+            result += std::format("\tMouse at {:x}:\n\t\t{}\n\t\t\tsysname: {}\n\t\t\tdefault speed: {:.5f}\n\t\t\tscroll factor: {:.2f}\n", rc<uintptr_t>(m.get()), m->m_hlName,
+                                  m->m_sysname, (m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f),
                                   m->m_scrollFactor.value_or(-1));
         }
 
@@ -1010,23 +1017,25 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
             const auto INDEX_OPT = k->getActiveLayoutIndex();
             const auto KI        = INDEX_OPT.has_value() ? std::to_string(INDEX_OPT.value()) : "none";
             const auto KM        = k->getActiveLayout();
-            result += std::format("\tKeyboard at {:x}:\n\t\t{}\n\t\t\trules: r \"{}\", m \"{}\", l \"{}\", v \"{}\", o \"{}\"\n\t\t\tactive layout index: {}\n\t\t\tactive keymap: "
+            result += std::format("\tKeyboard at {:x}:\n\t\t{}\n\t\t\tsysname: {}\n\t\t\trules: r \"{}\", m \"{}\", l \"{}\", v \"{}\", o \"{}\"\n\t\t\tactive layout index: "
+                                  "{}\n\t\t\tactive keymap: "
                                   "{}\n\t\t\tcapsLock: "
                                   "{}\n\t\t\tnumLock: {}\n\t\t\tmain: {}\n",
-                                  rc<uintptr_t>(k.get()), k->m_hlName, k->m_currentRules.rules, k->m_currentRules.model, k->m_currentRules.layout, k->m_currentRules.variant,
-                                  k->m_currentRules.options, KI, KM, (getModState(k, XKB_MOD_NAME_CAPS) ? "yes" : "no"), (getModState(k, XKB_MOD_NAME_NUM) ? "yes" : "no"),
-                                  (k->m_active ? "yes" : "no"));
+                                  rc<uintptr_t>(k.get()), k->m_hlName, k->m_sysname, k->m_currentRules.rules, k->m_currentRules.model, k->m_currentRules.layout,
+                                  k->m_currentRules.variant, k->m_currentRules.options, KI, KM, (getModState(k, XKB_MOD_NAME_CAPS) ? "yes" : "no"),
+                                  (getModState(k, XKB_MOD_NAME_NUM) ? "yes" : "no"), (k->m_active ? "yes" : "no"));
         }
 
         result += "\n\nTablets:\n";
 
         for (auto const& d : g_pInputManager->m_tabletPads) {
-            result +=
-                std::format("\tTablet Pad at {:x} (belongs to {:x} -> {})\n", rc<uintptr_t>(d.get()), rc<uintptr_t>(d->m_parent.get()), d->m_parent ? d->m_parent->m_hlName : "");
+            result += std::format("\tTablet Pad at {:x} (belongs to {:x} -> {})\n\t\t\tsysname: {}\n", rc<uintptr_t>(d.get()), rc<uintptr_t>(d->m_parent.get()),
+                                  d->m_parent ? d->m_parent->m_hlName : "", d->m_sysname);
         }
 
         for (auto const& d : g_pInputManager->m_tablets) {
-            result += std::format("\tTablet at {:x}:\n\t\t{}\n\t\t\tsize: {}x{}mm\n", rc<uintptr_t>(d.get()), d->m_hlName, d->aq()->physicalSize.x, d->aq()->physicalSize.y);
+            result += std::format("\tTablet at {:x}:\n\t\t{}\n\t\t\tsysname: {}\n\t\t\tsize: {}x{}mm\n", rc<uintptr_t>(d.get()), d->m_hlName, d->m_sysname, d->aq()->physicalSize.x,
+                                  d->aq()->physicalSize.y);
         }
 
         for (auto const& d : g_pInputManager->m_tabletTools) {
@@ -1036,7 +1045,7 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
         result += "\n\nTouch:\n";
 
         for (auto const& d : g_pInputManager->m_touches) {
-            result += std::format("\tTouch Device at {:x}:\n\t\t{}\n", rc<uintptr_t>(d.get()), d->m_hlName);
+            result += std::format("\tTouch Device at {:x}:\n\t\t{}\n\t\t\tsysname: {}\n", rc<uintptr_t>(d.get()), d->m_hlName, d->m_sysname);
         }
 
         result += "\n\nSwitches:\n";
@@ -1702,9 +1711,10 @@ static std::string dispatchGetProp(eHyprCtlOutputFormat format, std::string requ
         return windowPropToString(PWINDOW->m_ruleApplicator->idleInhibitMode());
     else if (PROP == "border_size")
         return windowPropToString(PWINDOW->m_ruleApplicator->borderSize());
-    else if (PROP == "rounding")
-        return windowPropToString(PWINDOW->m_ruleApplicator->rounding());
-    else if (PROP == "rounding_power")
+    else if (PROP == "rounding") {
+        const auto value = PWINDOW->m_ruleApplicator->roundingValue();
+        return FORMNORM ? value.toString() : std::format(R"({{"rounding": {}}})", value.toJson());
+    } else if (PROP == "rounding_power")
         return windowPropToString(PWINDOW->m_ruleApplicator->roundingPower());
     else if (PROP == "scroll_mouse")
         return windowPropToString(PWINDOW->m_ruleApplicator->scrollMouse());
@@ -1742,6 +1752,19 @@ static std::string dispatchGetOption(eHyprCtlOutputFormat format, std::string re
     const auto VAL  = VAR.dataptr;
     const auto TYPE = std::type_index(*VAR.type);
 
+    if (TYPE == typeid(Config::CCornersData)) {
+        const auto& value = **rc<Config::CCornersData* const*>(VAL);
+        if (value.isUniform()) {
+            if (format == FORMAT_NORMAL)
+                return std::format("int: {}\nset: {}", value.m_topLeft, *VAR.setByUser);
+            return std::format(R"({{"option": "{}", "int": {}, "set": {} }})", curitem, value.m_topLeft, *VAR.setByUser);
+        }
+
+        if (format == FORMAT_NORMAL)
+            return std::format("corners: {}\nset: {}", value.toString(), *VAR.setByUser);
+        return std::format(R"({{"option": "{}", "corners": "{}", "set": {} }})", curitem, value.toString(), *VAR.setByUser);
+    }
+
     if (format == FORMAT_NORMAL) {
         if (TYPE == typeid(Config::INTEGER))
             return std::format("int: {}\nset: {}", **rc<Config::INTEGER* const*>(VAL), *VAR.setByUser);
@@ -1751,14 +1774,8 @@ static std::string dispatchGetOption(eHyprCtlOutputFormat format, std::string re
             return std::format("float: {:2f}\nset: {}", **rc<Config::FLOAT* const*>(VAL), *VAR.setByUser);
         else if (TYPE == typeid(Config::VEC2))
             return std::format("vec2: [{}, {}]\nset: {}", (*rc<Config::VEC2* const*>(VAL))->x, (*rc<Config::VEC2* const*>(VAL))->y, *VAR.setByUser);
-        else if (TYPE == typeid(Hyprlang::VEC2))
-            return std::format("vec2: [{}, {}]\nset: {}", (*rc<Config::VEC2* const*>(VAL))->x, (*rc<Config::VEC2* const*>(VAL))->y, *VAR.setByUser);
-        else if (TYPE == typeid(Hyprlang::STRING))
-            return std::format("str: {}\nset: {}", *rc<Hyprlang::STRING const*>(VAL), *VAR.setByUser);
         else if (TYPE == typeid(Config::STRING))
             return std::format("str: {}\nset: {}", **rc<Config::STRING* const*>(VAL), *VAR.setByUser);
-        else if (TYPE == typeid(void*))
-            return std::format("custom type: {}\nset: {}", rc<Config::IComplexConfigValue*>((*rc<Hyprlang::CUSTOMTYPE* const*>(VAL))->getData())->toString(), *VAR.setByUser);
         else if (TYPE == typeid(Config::IComplexConfigValue))
             return std::format("custom type: {}\nset: {}", (*rc<Config::IComplexConfigValue* const*>(VAL))->toString(), *VAR.setByUser);
         else if (TYPE == typeid(Config::CCssGapData))
@@ -1777,16 +1794,8 @@ static std::string dispatchGetOption(eHyprCtlOutputFormat format, std::string re
         else if (TYPE == typeid(Config::VEC2))
             return std::format(R"({{"option": "{}", "vec2": [{},{}], "set": {} }})", curitem, (*rc<Config::VEC2* const*>(VAL))->x, (*rc<Config::VEC2* const*>(VAL))->y,
                                *VAR.setByUser);
-        else if (TYPE == typeid(Hyprlang::VEC2))
-            return std::format(R"({{"option": "{}", "vec2": [{},{}], "set": {} }})", curitem, (*rc<Config::VEC2* const*>(VAL))->x, (*rc<Config::VEC2* const*>(VAL))->y,
-                               *VAR.setByUser);
-        else if (TYPE == typeid(Hyprlang::STRING))
-            return std::format(R"({{"option": "{}", "str": "{}", "set": {} }})", curitem, escapeJSONStrings(*rc<Hyprlang::STRING const*>(VAL)), *VAR.setByUser);
         else if (TYPE == typeid(Config::STRING))
             return std::format(R"({{"option": "{}", "str": "{}", "set": {} }})", curitem, **rc<Config::STRING* const*>(VAL), *VAR.setByUser);
-        else if (TYPE == typeid(void*))
-            return std::format(R"({{"option": "{}", "custom": "{}", "set": {} }})", curitem,
-                               rc<Config::IComplexConfigValue*>((*rc<Hyprlang::CUSTOMTYPE* const*>(VAL))->getData())->toString(), *VAR.setByUser);
         else if (TYPE == typeid(Config::IComplexConfigValue))
             return std::format(R"({{"option": "{}", "custom": "{}", "set": {} }})", curitem, (*rc<Config::IComplexConfigValue* const*>(VAL))->toString(), *VAR.setByUser);
         else if (TYPE == typeid(Config::CCssGapData))
@@ -1874,7 +1883,7 @@ static std::string dispatchOutput(eHyprCtlOutputFormat format, std::string reque
             return "output not found";
 
         if (!PMONITOR->m_createdByUser)
-            return "cannot remove a real display. Use the monitor keyword.";
+            return "cannot remove a real display. Use hl.monitor to disable it instead.";
 
         PMONITOR->m_output->destroy();
     }

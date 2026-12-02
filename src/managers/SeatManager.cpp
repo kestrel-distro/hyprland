@@ -14,6 +14,7 @@
 #include "../managers/input/InputManager.hpp"
 #include "../state/MonitorState.hpp"
 #include "devices/IHID.hpp"
+#include "managers/SessionLockManager.hpp"
 #include "wlr-layer-shell-unstable-v1.hpp"
 #include <algorithm>
 #include <hyprutils/utils/ScopeGuard.hpp>
@@ -754,7 +755,7 @@ void CSeatManager::setCurrentPrimarySelection(SP<IDataSource> source) {
 
 void CSeatManager::setGrab(SP<CSeatGrab> grab) {
     // Do not grab when we have a lockscreen - no surface should grab in those cases.
-    if (g_pInputManager->isLocked() && grab)
+    if (g_pSessionLockManager->isSessionLocked() && grab)
         return;
 
     if (m_seatGrab) {
@@ -763,7 +764,7 @@ void CSeatManager::setGrab(SP<CSeatGrab> grab) {
         // Try to find the parent window or layer surface from the grab
         PHLWINDOW parentWindow;
         PHLLS     parentLayer;
-        if (oldGrab && oldGrab->m_surfs.size()) {
+        if (oldGrab && !oldGrab->m_surfs.empty()) {
             // Try to find the surface that had focus when the grab ended
             SP<CWLSurfaceResource> focusedSurf;
             auto                   keyboardFocus = m_state.keyboardFocus.lock();
@@ -890,7 +891,7 @@ void CSeatGrab::remove(SP<CWLSurfaceResource> surf) {
 }
 
 void CSeatGrab::setCallback(std::function<void()> onEnd_) {
-    m_onEnd = onEnd_;
+    m_onEnd = std::move(onEnd_);
 }
 
 void CSeatGrab::clear() {
