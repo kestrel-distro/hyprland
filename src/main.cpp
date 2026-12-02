@@ -8,6 +8,7 @@
 #include "helpers/env/Env.hpp"
 #include "kestrel/KestrelHint.hpp"
 #include "render/Renderer.hpp"
+#include "state/MonitorState.hpp"
 
 #include <csignal>
 #include <cstdio>
@@ -311,18 +312,20 @@ int main(int argc, char** argv) {
     LOG(Log::DEBUG, "Hyprland init finished.");
 
     // If all's good to go, start.
-    // Kestrel: page the compositor's own cold heap out while nobody is
-    // animating. process_madvise across processes is refused under yama scope
-    // 1, and a daemon would need CAP_SYS_NICE, so the compositor reclaims
-    // itself: a thread samples the presented-frame counter and, after 90 s
-    // without a frame, pages out its private anonymous mappings and trims the
-    // heap. Nothing is dropped; the pages come back on the next touch.
+    // Kestrel: page the compositor's own cold heap out while the session is
+    // idle. process_madvise across processes is refused under yama scope 1 and
+    // a daemon would need CAP_SYS_NICE, so the compositor reclaims itself.
+    //
+    // Idle here means either every monitor is DPMS-off, or the scene is static:
+    // a desktop clock damages once a minute, so a handful of frames per poll is
+    // still "nothing is animating". Anything faster resets the window.
     std::thread([] {
-        constexpr int POLL_SECONDS   = 10;
-        constexpr int IDLE_SECONDS   = 90;
-        constexpr int COOLOFF        = 300;
-        auto          reclaimSelf    = reinterpret_cast<long (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_reclaim_self"));
-        auto          trimHeap       = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_trim"));
+        constexpr int  POLL_SECONDS  = 10;
+        constexpr int  IDLE_SECONDS  = 120;
+        constexpr int  COOLOFF       = 300;
+        constexpr int  FRAMES_PER_POLL_IDLE = 2;
+        auto           reclaimSelf   = reinterpret_cast<long (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_reclaim_self"));
+        auto           trimHeap      = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "kestrel_trim"));
         if (!reclaimSelf)
             return;
 
@@ -330,18 +333,36 @@ int main(int argc, char** argv) {
         int      idleFor      = 0;
         int      sinceReclaim = COOLOFF;
 
+        auto allDisplaysOff = [] {
+            if (!g_pCompositor)
+                return false;
+            bool any = false;
+            for (const auto& monitor : State::monitorState()->monitors()) {
+                if (!monitor)
+                    continue;
+                any = true;
+                if (monitor->m_dpmsStatus)
+                    return false;
+            }
+            return any;
+        };
+
         while (true) {
             std::this_thread::sleep_for(std::chrono::seconds(POLL_SECONDS));
-            if (!g_pHyprRenderer)
-                continue;
+            const bool displaysOff = allDisplaysOff();
 
-            const uint64_t frames = g_pHyprRenderer->m_kestrelFrameCounter.load(std::memory_order_relaxed);
-            if (frames != lastFrames) {
-                lastFrames = frames;
-                idleFor    = 0;
-            } else {
+            uint64_t frames = lastFrames;
+            if (g_pHyprRenderer)
+                frames = g_pHyprRenderer->m_kestrelFrameCounter.load(std::memory_order_relaxed);
+
+            const uint64_t delta = frames - lastFrames;
+            lastFrames           = frames;
+
+            if (delta > FRAMES_PER_POLL_IDLE && !displaysOff)
+                idleFor = 0;
+            else
                 idleFor += POLL_SECONDS;
-            }
+
             sinceReclaim += POLL_SECONDS;
 
             if (idleFor < IDLE_SECONDS || sinceReclaim < COOLOFF)
