@@ -25,6 +25,8 @@ include(CheckIncludeFile)
 include(GNUInstallDirs)
 
 set(HYPRLAND_VERSION ${VER})
+# The fork names itself in `hyprctl version` and in the IPC version reply.
+set(HYPRLAND_EDITION "kestrel")
 set(PREFIX ${CMAKE_INSTALL_PREFIX})
 set(INCLUDEDIR ${CMAKE_INSTALL_INCLUDEDIR})
 set(BINDIR ${CMAKE_INSTALL_BINDIR})
@@ -104,6 +106,7 @@ else()
 endif()
 
 add_compile_definitions(HYPRLAND_VERSION="${HYPRLAND_VERSION}")
+add_compile_definitions(HYPRLAND_EDITION="${HYPRLAND_EDITION}")
 
 include_directories(. "src/" "protocols/")
 

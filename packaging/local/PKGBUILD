@@ -20,7 +20,7 @@
 #   _kestrel_pgo     no (default) | generate | use   (see packaging/PGO.md)
 
 pkgname=hyprland-kestrel
-pkgver=0.57.0
+pkgver=0.57.2
 pkgrel=1
 pkgdesc='a highly customizable dynamic tiling Wayland compositor'
 arch=(x86_64)
