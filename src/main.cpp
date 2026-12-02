@@ -17,6 +17,7 @@
 #include <hyprutils/string/String.hpp>
 
 #include <dlfcn.h>
+#include <unistd.h>
 #include <hyprutils/memory/Casts.hpp>
 #include <print>
 using namespace Hyprutils::String;
@@ -368,8 +369,25 @@ int main(int argc, char** argv) {
             return any;
         };
 
+        // The shell decides when the session is dark; it asks for a pass by
+        // touching this file. That keeps the trigger in the component that
+        // knows (Presence), instead of guessing from frame timing here.
+        const char* requestPath = std::getenv("XDG_RUNTIME_DIR");
+        std::string requestFile = requestPath ? std::string(requestPath) + "/kestrel/reclaim-request" : "";
+
         while (true) {
             std::this_thread::sleep_for(std::chrono::seconds(POLL_SECONDS));
+            if (!requestFile.empty() && access(requestFile.c_str(), F_OK) == 0) {
+                unlink(requestFile.c_str());
+                const long paged = reclaimSelf();
+                if (trimHeap)
+                    trimHeap();
+                LOG(Log::DEBUG, "Kestrel: reclaim on request paged out {} MB", paged / (1024 * 1024));
+                sinceReclaim = 0;
+                idleFor      = 0;
+                continue;
+            }
+
             const bool displaysOff = allDisplaysOff();
 
             uint64_t frames = lastFrames;
