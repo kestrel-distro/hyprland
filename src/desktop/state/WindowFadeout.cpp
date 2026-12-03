@@ -30,7 +30,19 @@ static bool shouldBlurWindow(PHLWINDOW window) {
     if (!*PBLUR)
         return false;
 
-    if (window->m_ruleApplicator->noBlur().valueOrDefault() || window->m_ruleApplicator->RGBX().valueOrDefault() || window->presentation().opaque())
+    if (window->m_ruleApplicator->noBlur().valueOrDefault() || window->m_ruleApplicator->RGBX().valueOrDefault())
+        return false;
+
+    // Kestrel: a translucent window is never treated as opaque for blurring.
+    // The opaque flag comes from the client texture, and a freshly mapped or
+    // resized buffer can be flagged opaque for a frame or two - which left a
+    // terminal without frost until the next damage (typing) re-rendered it. The
+    // effective alpha is the honest test: below 1 there is something to frost.
+    const auto& PRESENTATION = window->presentation();
+    const bool  TRANSLUCENT  = PRESENTATION.alphaValue(WINDOW_ALPHA_ACTIVE) < 0.999f || PRESENTATION.alphaValue(WINDOW_ALPHA_FADE) < 0.999f ||
+        PRESENTATION.alphaValue(WINDOW_ALPHA_FULLSCREEN) < 0.999f;
+
+    if (PRESENTATION.opaque() && !TRANSLUCENT)
         return false;
 
     auto surface = window->wlSurface();
