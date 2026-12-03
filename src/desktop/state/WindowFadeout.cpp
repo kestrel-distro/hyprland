@@ -38,11 +38,12 @@ static bool shouldBlurWindow(PHLWINDOW window) {
     // resized buffer can be flagged opaque for a frame or two - which left a
     // terminal without frost until the next damage (typing) re-rendered it. The
     // effective alpha is the honest test: below 1 there is something to frost.
-    const auto& PRESENTATION = window->presentation();
-    const bool  TRANSLUCENT  = PRESENTATION.alphaValue(WINDOW_ALPHA_ACTIVE) < 0.999f || PRESENTATION.alphaValue(WINDOW_ALPHA_FADE) < 0.999f ||
-        PRESENTATION.alphaValue(WINDOW_ALPHA_FULLSCREEN) < 0.999f;
+    // Kestrel: a window that names the frost rule explicitly (no_blur = false)
+    // is asking for it even when its buffer is flagged opaque - a terminal's
+    // transparency lives in the buffer, so no window alpha reveals it.
+    const bool FORCED = window->m_ruleApplicator->noBlur().hasValue() && !window->m_ruleApplicator->noBlur().valueOrDefault();
 
-    if (PRESENTATION.opaque() && !TRANSLUCENT)
+    if (window->presentation().opaque() && !FORCED)
         return false;
 
     auto surface = window->wlSurface();

@@ -2454,8 +2454,12 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     // skips the desktop behind it, so its frost would sample an empty buffer and
     // the window read as a flat opaque sheet. Only an opaque fullscreen window
     // gets the shortcut.
+    // Kestrel: the same rule that forces frost also keeps the desktop behind a
+    // fullscreen window (see shouldBlurWindow). Without this the solitary path
+    // leaves the frost with an empty buffer to sample.
     const auto SOLITARY = pMonitor->m_solitaryClient.lock();
-    if (SOLITARY && SOLITARY->presentation().opaque() && (!finalDamage.empty() || *PSOLDAMAGE))
+    const bool SOLITARY_WANTS_BLUR = SOLITARY && SOLITARY->m_ruleApplicator->noBlur().hasValue() && !SOLITARY->m_ruleApplicator->noBlur().valueOrDefault();
+    if (SOLITARY && SOLITARY->presentation().opaque() && !SOLITARY_WANTS_BLUR && (!finalDamage.empty() || *PSOLDAMAGE))
         renderWindow(ctx, SOLITARY, pMonitor, SOLITARY->presentation().renderPresentation(), NOW, false,
                      RENDER_PASS_MAIN /* solitary = no popups */);
     else if (!finalDamage.empty()) {
