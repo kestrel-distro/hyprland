@@ -2450,8 +2450,13 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     bool renderCursor = true;
 
-    if (pMonitor->m_solitaryClient && (!finalDamage.empty() || *PSOLDAMAGE))
-        renderWindow(ctx, pMonitor->m_solitaryClient.lock(), pMonitor, pMonitor->m_solitaryClient->presentation().renderPresentation(), NOW, false,
+    // A translucent fullscreen window cannot take the solitary path: that path
+    // skips the desktop behind it, so its frost would sample an empty buffer and
+    // the window read as a flat opaque sheet. Only an opaque fullscreen window
+    // gets the shortcut.
+    const auto SOLITARY = pMonitor->m_solitaryClient.lock();
+    if (SOLITARY && SOLITARY->presentation().opaque() && (!finalDamage.empty() || *PSOLDAMAGE))
+        renderWindow(ctx, SOLITARY, pMonitor, SOLITARY->presentation().renderPresentation(), NOW, false,
                      RENDER_PASS_MAIN /* solitary = no popups */);
     else if (!finalDamage.empty()) {
         const bool    IS_MIRROR = pMonitor->isMirror();
