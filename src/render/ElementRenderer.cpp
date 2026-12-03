@@ -528,8 +528,17 @@ void IElementRenderer::drawTex(CRenderContext& ctx, WP<CTexPassElement> element,
                         .roundingPower = element->m_data.roundingPower,
                     };
             }
+            // Kestrel: the blur radius must not ride the window's alpha.
+            // Passing the element alpha meant a 0.45 terminal was blurred at
+            // 45 % of the configured radius, and a window that reported a
+            // different alpha in another state (floating vs tiled) blurred
+            // differently at the same size. The radius is the configured one
+            // unless proportional blur is explicitly requested.
+            static auto PPROPORTIONAL = CConfigValue<Config::BOOL>("decoration:blur:proportional");
+            const float STRENGTH = *PPROPORTIONAL ? element->m_data.a : 1.F;
+
             blurredFB = g_pHyprRenderer->blurMainFramebuffer(
-                ctx, element->m_data.a, inverseOpaque,
+                ctx, STRENGTH, inverseOpaque,
                 {.patternBox = patternBox, .owner = element->m_data.blurOwner, .shape = shape, .workspacePresentation = element->m_data.workspacePresentation});
             element->m_data.blurredBG = blurredFB ? blurredFB->getTexture() : nullptr;
         } else
