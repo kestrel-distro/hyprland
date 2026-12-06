@@ -255,6 +255,16 @@ ActionResult Actions::floatWindow(eTogglableAction action, std::optional<PHLWIND
 
     g_layoutManager->changeFloatingMode(window->layoutTarget());
 
+    // Rules can match the floating state (match = { float = ... }), and the
+    // applicator holds whichever no_blur / opacity the *previous* state won.
+    // Without a re-match here a translucent terminal kept the tiled state's
+    // no_blur after a float roundtrip and lost its frost for good, because
+    // the per-frame blur test reads the applicator, not the live window.
+    // Every other dynamic property (focus, pin, tag, workspace, title)
+    // re-matches on its own change; floating is the one that did not.
+    window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FLOATING);
+    g_pHyprRenderer->damageWindow(window, true);
+
     if (window->isFloating())
         Desktop::windowState()->raise(window);
 
