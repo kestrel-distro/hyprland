@@ -1,7 +1,7 @@
 # Kestrel fork: `hyprland-kestrel`
 
-Kestrel ships its own Hyprland build. It is compiled from `packaging/local`
-with `-march=x86-64-v3` and ThinLTO, packaged under a distinct
+Kestrel ships its own Hyprland build, currently **0.57.2**. It is compiled from
+`packaging/local` with `-march=x86-64-v3` and ThinLTO, packaged under a distinct
 `hyprland-kestrel` name that `conflicts`/`replaces`/`provides` `hyprland`, and
 served from the Kestrel `[kestrel]` repository. The installed desktop never
 mixes it with Arch's build.
@@ -10,6 +10,38 @@ The Kestrel defaults — Lua configuration, keybindings, look, monitor handling
 and the desktop-specific app rules — live in
 [`kestrel-distro/kestrel/default/hypr`](https://github.com/kestrel-distro/kestrel/tree/main/default/hypr)
 and are versioned with the payload, not in this fork.
+
+## What the fork changes
+
+**The scheduling hint.** The compositor loads `libkestrel-hint` by name and sets
+the hint on its own threads, re-hinting every 30 s so threads created later
+(library internals, worker pools) are covered too. Under `scx_kestrel` the
+compositor reports the class it belongs to instead of being guessed at from its
+command line.
+
+**Idle memory reclaim.** A compositor's PSS stays flat while it runs, so the
+fork pages out its cold heap when the session is idle. Frame timing is a poor
+idle signal here — the shell keeps committing — so the shell touches
+`$XDG_RUNTIME_DIR/kestrel/reclaim-request` when the session is dark and the
+compositor's reclaim thread pages itself out on its next poll. DPMS-off or a
+static scene counts as idle too.
+
+**Blur and transparency correctness.** Four fixes the Kestrel shell depends on:
+
+- the blur radius no longer rides the window alpha, so a terminal at 0.45 alpha
+  blurs at the configured radius and the same setting looks the same in every
+  state;
+- an explicit frost rule (`no_blur = false`) beats the opaque flag, so a
+  terminal whose transparency lives in the buffer still gets frost;
+- a translucent fullscreen window keeps the desktop behind it instead of
+  sampling an empty buffer and painting a flat sheet;
+- a freshly mapped or resized buffer's momentary opaque flag no longer skips
+  blur for a frame.
+
+**Rule applicator.** A rule can match the floating state; a float roundtrip used
+to leave a terminal holding the tiled state's `no_blur` for good. Toggling float
+now re-matches the floating rules and damages the window, so the corrected frost
+paints immediately.
 
 Upstream Hyprland README follows.
 
