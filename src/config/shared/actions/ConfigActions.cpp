@@ -252,7 +252,7 @@ ActionResult Actions::floatWindow(eTogglableAction action, std::optional<PHLWIND
     // Every other dynamic property (focus, pin, tag, workspace, title)
     // re-matches on its own change; floating is the one that did not.
     window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FLOATING);
-    g_pHyprRenderer->damageWindow(window, true);
+    Render::renderer()->damageWindow(window, true);
 
     if (window->isFloating())
         Desktop::windowState()->raise(window);
