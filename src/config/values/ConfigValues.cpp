@@ -1,6 +1,7 @@
 #include "ConfigValues.hpp"
 #include "config/shared/Types.hpp"
 #include "../shared/rounding/Rounding.hpp"
+#include "../../helpers/MiscFunctions.hpp"
 
 using namespace Config;
 using namespace Config::Values;
@@ -123,7 +124,7 @@ static std::string jsonify(SP<IValue> v) {
         "default": "{}",
         "current": "{}"
     }},)#",
-            x->name(), x->description(), x->defaultVal(), x->value());
+            x->name(), x->description(), escapeJSONStrings(x->defaultVal()), escapeJSONStrings(x->value()));
     }
 
     if (auto x = dc<CVec2Value*>(v.get()); x) {
@@ -624,6 +625,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Int>("misc:float_force_onscreen", "whether existing floating windows must remain fully/partially on-screen", 0),
         MS<Int>("misc:transaction_timeout", "in ms, how long to wait for when layout gets updated for the clients to update before forcing the new layout. 0 disables transactions",
                 50, {.min = 0, .max = 250}),
+        MS<Bool>("misc:workspace_persist_shared", "whether to automatically persist workspaces that are being screenshared", true),
 
         /*
          * layer:
@@ -685,8 +687,8 @@ std::vector<SP<IValue>> Values::getConfigValues() {
                 {.min = 0, .max = 2, .map = OptionMap{{"disable", 0}, {"enable", 1}, {"auto", 2}}}),
         MS<Bool>("render:cm_enabled", "Enable Color Management pipelines (requires restart to fully take effect)", true),
         MS<Bool>("render:send_content_type", "Report content type to allow monitor profile autoswitch", true),
-        MS<Int>("render:cm_auto_hdr", "Auto-switch to hdr mode when fullscreen app is in hdr", 1,
-                {.min = 0, .max = 2, .map = OptionMap{{"disable", 0}, {"hdr", 1}, {"hdredid", 2}}}),
+        MS<Int>("render:cm_auto_hdr", "Auto-switch to hdr mode when fullscreen app is in hdr. 3, 4 (prefer_*) also make hdr the app's preferred description", 1,
+                {.min = 0, .max = 4, .map = OptionMap{{"disable", 0}, {"hdr", 1}, {"hdredid", 2}, {"prefer_hdr", 3}, {"prefer_hdredid", 4}}}),
         MS<Bool>("render:new_render_scheduling", "enable new render scheduling, which should improve FPS on underpowered devices.", false),
         MS<Bool>("render:async_commit", "Submit eligible output commits asynchronously.", false),
         MS<Int>("render:non_shader_cm", "Enable CM without shader.", 3, {.min = 0, .max = 3, .map = OptionMap{{"disable", 0}, {"always", 1}, {"ondemand", 2}, {"ignore", 3}}}),

@@ -236,6 +236,8 @@ namespace Desktop::View {
         Vector2D                   middle();
         bool                       canBeTorn();
         void                       setSuspended(bool suspend);
+        void                       updateSuspended();
+        bool                       isSuspended() const;
         MONITORID                  monitorID();
         bool                       onSpecialWorkspace();
         const std::string&         workspaceAddress() const;
@@ -315,6 +317,7 @@ namespace Desktop::View {
         void         destroyWindow();
         void         onUpdateState(const SBackendStateRequest& request);
         void         onUpdateMeta(const SBackendMetadata& metadata);
+        void         onUpdateTraits();
         void         onSurfaceChanged(SP<CWLSurfaceResource> surface);
         void         onConfigureRequest(const CBox& box);
         void         onGeometryChanged(const CBox& box);
@@ -354,6 +357,7 @@ namespace Desktop::View {
             CHyprSignalListener destroy;
             CHyprSignalListener surfaceChanged;
             CHyprSignalListener metadataChanged;
+            CHyprSignalListener traitsChanged;
             CHyprSignalListener stateRequest;
             CHyprSignalListener configureRequest;
             CHyprSignalListener geometryChanged;

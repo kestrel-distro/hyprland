@@ -1,10 +1,11 @@
 #include "PluginAPI.hpp"
 #include "../helpers/MiscFunctions.hpp"
+#include "../desktop/rule/Engine.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../Compositor.hpp"
 #include "../ipc/s1/S1.hpp"
 #include "../plugins/PluginSystem.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../config/ConfigManager.hpp"
 #include "../config/lua/ConfigManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
@@ -36,7 +37,7 @@ APICALL const char* __hyprland_api_get_hash() {
 }
 
 APICALL SP<HOOK_CALLBACK_FN> HyprlandAPI::registerCallbackDynamic(HANDLE handle, const std::string& event, HOOK_CALLBACK_FN fn) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return nullptr;
@@ -47,7 +48,7 @@ APICALL SP<HOOK_CALLBACK_FN> HyprlandAPI::registerCallbackDynamic(HANDLE handle,
 }
 
 APICALL bool HyprlandAPI::unregisterCallback(HANDLE handle, SP<HOOK_CALLBACK_FN> fn) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -74,7 +75,7 @@ APICALL bool HyprlandAPI::removeLayout(HANDLE handle, IHyprLayout* layout) {
 }
 
 APICALL bool HyprlandAPI::addTiledAlgo(HANDLE handle, const std::string& name, const std::type_info* typeInfo, std::function<UP<Layout::ITiledAlgorithm>()>&& factory) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -85,7 +86,7 @@ APICALL bool HyprlandAPI::addTiledAlgo(HANDLE handle, const std::string& name, c
 }
 
 APICALL bool HyprlandAPI::addFloatingAlgo(HANDLE handle, const std::string& name, const std::type_info* typeInfo, std::function<UP<Layout::IFloatingAlgorithm>()>&& factory) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -96,7 +97,7 @@ APICALL bool HyprlandAPI::addFloatingAlgo(HANDLE handle, const std::string& name
 }
 
 APICALL bool HyprlandAPI::removeAlgo(HANDLE handle, const std::string& name) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -107,12 +108,12 @@ APICALL bool HyprlandAPI::removeAlgo(HANDLE handle, const std::string& name) {
 }
 
 APICALL bool HyprlandAPI::reloadConfig() {
-    g_pEventLoopManager->doLater([] { Config::mgr()->reload(); });
+    EventLoop::mgr()->doLater([] { Config::mgr()->reload(); });
     return true;
 }
 
 APICALL bool HyprlandAPI::addNotification(HANDLE handle, const std::string& text, const CHyprColor& color, const float timeMs) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -123,25 +124,25 @@ APICALL bool HyprlandAPI::addNotification(HANDLE handle, const std::string& text
 }
 
 APICALL CFunctionHook* HyprlandAPI::createFunctionHook(HANDLE handle, const void* source, const void* destination) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return nullptr;
 
-    return g_pFunctionHookSystem->initHook(handle, const_cast<void*>(source), const_cast<void*>(destination));
+    return Plugins::hookSystem()->initHook(handle, const_cast<void*>(source), const_cast<void*>(destination));
 }
 
 APICALL bool HyprlandAPI::removeFunctionHook(HANDLE handle, CFunctionHook* hook) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
 
-    return g_pFunctionHookSystem->removeHook(hook);
+    return Plugins::hookSystem()->removeHook(hook);
 }
 
 APICALL bool HyprlandAPI::addWindowDecoration(HANDLE handle, PHLWINDOW pWindow, SP<IHyprWindowDecoration>&& pDecoration) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -157,7 +158,7 @@ APICALL bool HyprlandAPI::addWindowDecoration(HANDLE handle, PHLWINDOW pWindow, 
 }
 
 APICALL bool HyprlandAPI::removeWindowDecoration(HANDLE handle, IHyprWindowDecoration* pDecoration) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -175,7 +176,7 @@ APICALL bool HyprlandAPI::removeWindowDecoration(HANDLE handle, IHyprWindowDecor
 }
 
 APICALL void* HyprlandAPI::getFunctionAddressFromSignature(HANDLE handle, const std::string& sig) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return nullptr;
@@ -196,7 +197,7 @@ APICALL bool HyprlandAPI::removeDispatcher(HANDLE handle, const std::string& nam
 }
 
 APICALL bool addNotificationV2(HANDLE handle, const std::unordered_map<std::string, std::any>& data) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -244,7 +245,7 @@ APICALL bool addNotificationV2(HANDLE handle, const std::unordered_map<std::stri
 }
 
 APICALL std::vector<SFunctionMatch> HyprlandAPI::findFunctionsByName(HANDLE handle, const std::string& name) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return std::vector<SFunctionMatch>{};
@@ -328,7 +329,7 @@ APICALL std::vector<SFunctionMatch> HyprlandAPI::findFunctionsByName(HANDLE hand
 }
 
 APICALL SVersionInfo HyprlandAPI::getHyprlandVersion(HANDLE handle) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return {};
@@ -337,7 +338,7 @@ APICALL SVersionInfo HyprlandAPI::getHyprlandVersion(HANDLE handle) {
 }
 
 APICALL SP<IPC::Socket1::SCommand> HyprlandAPI::registerHyprCtlCommand(HANDLE handle, IPC::Socket1::SCommand cmd) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return nullptr;
@@ -349,7 +350,7 @@ APICALL SP<IPC::Socket1::SCommand> HyprlandAPI::registerHyprCtlCommand(HANDLE ha
 
 APICALL bool HyprlandAPI::unregisterHyprCtlCommand(HANDLE handle, SP<IPC::Socket1::SCommand> cmd) {
 
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -361,7 +362,7 @@ APICALL bool HyprlandAPI::unregisterHyprCtlCommand(HANDLE handle, SP<IPC::Socket
 }
 
 APICALL bool HyprlandAPI::addConfigValueV2(HANDLE handle, SP<Config::Values::IValue> value) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -380,7 +381,7 @@ APICALL bool HyprlandAPI::addConfigValueV2(HANDLE handle, SP<Config::Values::IVa
 }
 
 APICALL bool HyprlandAPI::addLuaFunction(HANDLE handle, const std::string& namespace_, const std::string& name, PLUGIN_LUA_FN fn) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -398,7 +399,7 @@ APICALL bool HyprlandAPI::addLuaFunction(HANDLE handle, const std::string& names
 }
 
 APICALL bool HyprlandAPI::removeLuaFunction(HANDLE handle, const std::string& namespace_, const std::string& name) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -415,8 +416,88 @@ APICALL bool HyprlandAPI::removeLuaFunction(HANDLE handle, const std::string& na
     return true;
 }
 
+APICALL uint16_t HyprlandAPI::addWindowEffect(HANDLE handle, const std::string& name, SP<Config::Values::IValue> value) {
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
+
+    if (!PLUGIN || name.empty() || !value)
+        return 0;
+
+    if (const auto EFFECT = Desktop::Rule::windowEffects()->get(name); EFFECT.has_value()) {
+        if (std::ranges::find(PLUGIN->m_registeredWindowEffects, *EFFECT) == PLUGIN->m_registeredWindowEffects.end()) {
+            LOG(Log::ERR, "failed to add plugin window effect \"{}\": name taken", name);
+            return 0;
+        }
+
+        Desktop::Rule::windowEffects()->registerEffect(std::string{name}, std::move(value));
+        return *EFFECT;
+    }
+
+    const auto IDX = Desktop::Rule::windowEffects()->registerEffect(std::string{name}, std::move(value));
+    if (!IDX)
+        return 0;
+
+    PLUGIN->m_registeredWindowEffects.emplace_back(IDX);
+
+    return IDX;
+}
+
+APICALL uint16_t HyprlandAPI::addLayerEffect(HANDLE handle, const std::string& name, SP<Config::Values::IValue> value) {
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
+
+    if (!PLUGIN || name.empty() || !value)
+        return 0;
+
+    if (const auto EFFECT = Desktop::Rule::layerEffects()->get(name); EFFECT.has_value()) {
+        if (std::ranges::find(PLUGIN->m_registeredLayerEffects, *EFFECT) == PLUGIN->m_registeredLayerEffects.end()) {
+            LOG(Log::ERR, "failed to add plugin layer effect \"{}\": name taken", name);
+            return 0;
+        }
+
+        Desktop::Rule::layerEffects()->registerEffect(std::string{name}, std::move(value));
+        return *EFFECT;
+    }
+
+    const auto IDX = Desktop::Rule::layerEffects()->registerEffect(std::string{name}, std::move(value));
+    if (!IDX)
+        return 0;
+
+    PLUGIN->m_registeredLayerEffects.emplace_back(IDX);
+
+    return IDX;
+}
+
+APICALL bool HyprlandAPI::removeWindowEffect(HANDLE handle, uint16_t idx) {
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
+
+    if (!PLUGIN)
+        return false;
+
+    if (std::ranges::find(PLUGIN->m_registeredWindowEffects, idx) == PLUGIN->m_registeredWindowEffects.end())
+        return false;
+
+    Desktop::Rule::ruleEngine()->removePluginWindowEffect(idx);
+    Desktop::Rule::windowEffects()->unregisterEffect(idx);
+    std::erase(PLUGIN->m_registeredWindowEffects, idx);
+    return true;
+}
+
+APICALL bool HyprlandAPI::removeLayerEffect(HANDLE handle, uint16_t idx) {
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
+
+    if (!PLUGIN)
+        return false;
+
+    if (std::ranges::find(PLUGIN->m_registeredLayerEffects, idx) == PLUGIN->m_registeredLayerEffects.end())
+        return false;
+
+    Desktop::Rule::ruleEngine()->removePluginLayerEffect(idx);
+    Desktop::Rule::layerEffects()->unregisterEffect(idx);
+    std::erase(PLUGIN->m_registeredLayerEffects, idx);
+    return true;
+}
+
 APICALL bool HyprlandAPI::addEvent(HANDLE handle, SP<Event::CEventBus::CCustomEvent> event) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -427,11 +508,13 @@ APICALL bool HyprlandAPI::addEvent(HANDLE handle, SP<Event::CEventBus::CCustomEv
         return false;
     }
 
+    PLUGIN->m_registeredEvents.emplace_back(event->m_name);
+
     return true;
 }
 
 APICALL bool HyprlandAPI::removeEvent(HANDLE handle, const std::string& name) {
-    auto* const PLUGIN = g_pPluginSystem->getPluginByHandle(handle);
+    auto* const PLUGIN = Plugins::system()->getPluginByHandle(handle);
 
     if (!PLUGIN)
         return false;
@@ -441,6 +524,8 @@ APICALL bool HyprlandAPI::removeEvent(HANDLE handle, const std::string& name) {
         LOG(Log::ERR, ret.error());
         return false;
     }
+
+    std::erase(PLUGIN->m_registeredEvents, name);
 
     return true;
 }

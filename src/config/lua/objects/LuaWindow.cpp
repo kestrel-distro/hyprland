@@ -18,8 +18,8 @@
 #include "../../../layout/algorithm/tiled/dwindle/DwindleAlgorithm.hpp"
 #include "../../../layout/space/Space.hpp"
 #include "../../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
-#include "../../../managers/input/InputManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../input/InputManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../layout/algorithm/FloatingAlgorithm.hpp"
 
 #include <format>
@@ -162,6 +162,8 @@ static int windowIndex(lua_State* L) {
         lua_pushinteger(L, sc<lua_Integer>(w->backend().pid()));
     else if (key == "xwayland")
         lua_pushboolean(L, w->backend().isX11());
+    else if (key == "csd")
+        lua_pushboolean(L, w->backend().traits().csd);
     else if (key == "pinned")
         lua_pushboolean(L, sc<bool>(w->m_state & Desktop::View::WINDOW_STATE_PINNED));
     else if (key == "pin_fullscreened")
@@ -208,7 +210,7 @@ static int windowIndex(lua_State* L) {
         lua_pushinteger(L, sc<lua_Integer>(getFocusHistoryID(w)));
     else if (key == "inhibiting_idle") {
         if (!w.expired())
-            lua_pushboolean(L, g_pInputManager && g_pInputManager->isWindowInhibiting(w.lock(), false));
+            lua_pushboolean(L, Input::mgr() && Input::mgr()->isWindowInhibiting(w.lock(), false));
         else
             lua_pushnil(L);
     } else if (key == "xdg_tag") {

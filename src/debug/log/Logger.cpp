@@ -7,6 +7,11 @@
 
 using namespace Log;
 
+UP<CLogger>& Log::logger() {
+    static UP<CLogger> p = makeUnique<CLogger>();
+    return p;
+}
+
 CLogger::CLogger() : m_isTrace(Env::isTrace()) {
     m_logger.setLogLevel(m_isTrace ? Hyprutils::CLI::LOG_TRACE : Hyprutils::CLI::LOG_DEBUG);
 }
@@ -44,7 +49,8 @@ void CLogger::initIS(const std::string_view& IS) {
 }
 
 void CLogger::initCallbacks() {
-    static auto P = Event::bus()->m_events.config.reloaded.listen([this]() { recheckCfg(); });
+    m_listeners.configReloaded = Event::bus()->m_events.config.reloaded.listen([this]() { recheckCfg(); });
+    m_listeners.propsRefreshed = Event::bus()->m_events.config.props_refreshed.listen([this](const bool) { recheckCfg(); });
     recheckCfg();
 }
 

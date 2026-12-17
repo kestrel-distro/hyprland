@@ -189,6 +189,14 @@ TEST_CASE(hyprctlSubmap) {
     EXPECT(getCommandStdOut("hyprctl submap -j | jq -r \".\""), "default");
 }
 
+TEST_CASE(hyprctlFontWeightConfigOutput) {
+    CScopeGuard guard = {[]() { getFromSocket("/reload"); }};
+
+    OK(getFromSocket("/eval hl.config({ group = { groupbar = { font_weight_active = 'bold' } } })"));
+    EXPECT_CONTAINS(getFromSocket("/getoption group:groupbar:font_weight_active"), "font weight data: ");
+    EXPECT(hyprctlJsonMatches("getoption group:groupbar:font_weight_active", "has(\"font_weight\")"), true);
+}
+
 TEST_CASE(hyprctlRoundingConfigOutput) {
     CScopeGuard guard = {[]() { getFromSocket("/reload"); }};
 
@@ -384,6 +392,11 @@ TEST_CASE(hyprctlBindsJson) {
     }
 
     EXPECT(getFromSocket("/eval hl.unbind('SUPER + F12')"), "ok");
+}
+
+TEST_CASE(hyprctlMonitorScales) {
+    EXPECT_CONTAINS(getFromSocket("/monitors"), "availableScales: 0.25, ");
+    EXPECT(hyprctlJsonMatches("monitors", R"(any(.[]; .name == "HEADLESS-2" and (.availableScales | index(1.25) != null and all(.[]; type == "number"))))"), true);
 }
 
 TEST_CASE(hyprctlWorkspaceJson) {

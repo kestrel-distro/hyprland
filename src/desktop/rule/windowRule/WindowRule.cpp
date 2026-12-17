@@ -4,8 +4,8 @@
 #include "../../../output/Monitor.hpp"
 #include "../../../helpers/MiscFunctions.hpp"
 #include "../../../Compositor.hpp"
-#include "../../../managers/TokenManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../token/TokenManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../protocols/types/ContentType.hpp"
 #include "../../../config/shared/parserUtils/ParserUtils.hpp"
@@ -221,10 +221,10 @@ static std::vector<std::string> parseStringList(const std::string& raw) {
 }
 
 static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(CWindowRuleEffectContainer::storageType e, const std::string& raw) {
-    if (windowEffects()->isEffectDynamic(e))
-        return std::string{raw};
-
     const auto EFFECT_NAME = windowEffects()->get(e);
+
+    if (windowEffects()->isEffectDynamic(e))
+        return std::unexpected(std::format("{} is a dynamic rule effect and requires a typed value", EFFECT_NAME));
 
     switch (e) {
         default: return std::unexpected(std::format("unknown window rule effect {}", e));
@@ -256,6 +256,7 @@ static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(C
         case WINDOW_RULE_EFFECT_NO_GLOW:
         case WINDOW_RULE_EFFECT_NO_WOBBLE:
         case WINDOW_RULE_EFFECT_NO_SHORTCUTS_INHIBIT:
+        case WINDOW_RULE_EFFECT_SHORTCUTS_INHIBIT:
         case WINDOW_RULE_EFFECT_OPAQUE:
         case WINDOW_RULE_EFFECT_FORCE_RGBX:
         case WINDOW_RULE_EFFECT_SYNC_FULLSCREEN:
@@ -290,6 +291,7 @@ static std::expected<WindowRuleEffectValue, std::string> parseWindowRuleEffect(C
         case WINDOW_RULE_EFFECT_WORKSPACE:
         case WINDOW_RULE_EFFECT_GROUP:
         case WINDOW_RULE_EFFECT_ANIMATION:
+        case WINDOW_RULE_EFFECT_DECORATIONS:
         case WINDOW_RULE_EFFECT_TAG: return std::string{raw};
 
         case WINDOW_RULE_EFFECT_SUPPRESSEVENT: return parseStringList(raw);
@@ -464,6 +466,10 @@ bool CWindowRule::matches(PHLWINDOW w, bool allowEnvLookup) {
                 break;
             case RULE_PROP_XDG_TAG:
                 if (const auto TAG = w->backend().metadata().tag; !TAG.has_value() || !engine->match(*TAG))
+                    return false;
+                break;
+            case RULE_PROP_CSD:
+                if (!engine->match(w->backend().traits().csd))
                     return false;
                 break;
 

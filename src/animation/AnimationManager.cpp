@@ -9,9 +9,9 @@
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../render/decorations/IHyprWindowDecoration.hpp"
 #include "../desktop/view/LayerSurface.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
-#include "../managers/fullscreen/FullscreenTypes.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../fullscreen/FullscreenController.hpp"
+#include "../fullscreen/FullscreenTypes.hpp"
 #include "../render/Renderer.hpp"
 #include "../event/EventBus.hpp"
 #include "../state/MonitorState.hpp"
@@ -24,11 +24,11 @@
 using namespace Animation;
 
 UP<CHyprAnimationManager>& Animation::mgr() {
-    static UP<CHyprAnimationManager> p = makeUnique<CHyprAnimationManager>();
+    static UP<CHyprAnimationManager> p;
     return p;
 }
 
-static int wlTick(SP<CEventLoopTimer> self, void* data) {
+static int wlTick(SP<EventLoop::CEventLoopTimer> self, void* data) {
     if (mgr())
         mgr()->frameTick();
 
@@ -36,28 +36,31 @@ static int wlTick(SP<CEventLoopTimer> self, void* data) {
 }
 
 CHyprAnimationManager::CHyprAnimationManager() {
-    m_animationTimer = makeShared<CEventLoopTimer>(std::chrono::microseconds(500), wlTick, nullptr);
-    if (g_pEventLoopManager) // null in --verify-config mode
-        g_pEventLoopManager->addTimer(m_animationTimer);
+    m_animationTimer = makeShared<EventLoop::CEventLoopTimer>(std::chrono::microseconds(500), wlTick, nullptr);
+    if (EventLoop::mgr()) // null in --verify-config mode
+        EventLoop::mgr()->addTimer(m_animationTimer);
 
     addBezierWithName("linear", Vector2D(0.0, 0.0), Vector2D(1.0, 1.0));
 }
 
+// returns false if the var was warped. Warping runs the end callback, which may destroy the var.
 template <Animable VarType>
-static void updateVariable(CAnimatedVariable<VarType>& av, const float POINTY, bool warp = false) {
+static bool updateVariable(CAnimatedVariable<VarType>& av, const float POINTY, bool warp = false) {
     if (warp || av.value() == av.goal()) {
         av.warp(true, false);
-        return;
+        return false;
     }
 
     const auto DELTA = av.goal() - av.begun();
     av.value()       = av.begun() + DELTA * POINTY;
+    return true;
 }
 
-static void updateColorVariable(CAnimatedVariable<CHyprColor>& av, const float POINTY, bool warp = false) {
+// see updateVariable
+static bool updateColorVariable(CAnimatedVariable<CHyprColor>& av, const float POINTY, bool warp = false) {
     if (warp || av.value() == av.goal()) {
         av.warp(true, false);
-        return;
+        return false;
     }
 
     // convert both to OkLab, then lerp that, and convert back.
@@ -74,6 +77,7 @@ static void updateColorVariable(CAnimatedVariable<CHyprColor>& av, const float P
     };
 
     av.value() = {lerped, std::lerp(av.begun().a, av.goal().a, POINTY)};
+    return true;
 }
 
 static SAnimationContext& getContext(Hyprutils::Animation::CBaseAnimatedVariable* pAV) {
@@ -87,7 +91,7 @@ static SAnimationContext& getContext(Hyprutils::Animation::CBaseAnimatedVariable
 
 static void damageWindowForPolicies(PHLWINDOW pWindow, bool entire, const std::vector<SP<IHyprWindowDecoration>>& decorations) {
     if (entire)
-        g_pHyprRenderer->damageWindow(pWindow); // damageWindow already damages all decorations
+        Render::renderer()->damageWindow(pWindow); // damageWindow already damages all decorations
     else
         for (const auto& decoration : decorations)
             decoration->damageEntire();
@@ -96,7 +100,7 @@ static void damageWindowForPolicies(PHLWINDOW pWindow, bool entire, const std::v
 static void preDamageWorkspace(PHLWORKSPACE pWorkspace, PHLMONITOR pMonitor) {
     // don't damage the whole monitor on workspace change, unless it's a special workspace, because dim/blur etc
     if (pWorkspace->type() == Workspace::eWorkspaceType::SPECIAL)
-        g_pHyprRenderer->damageMonitor(pMonitor);
+        Render::renderer()->damageMonitor(pMonitor);
 
     // TODO: just make this into a damn callback already vax...
     for (auto const& w : Desktop::windowState()->windows()) {
@@ -109,11 +113,11 @@ static void preDamageWorkspace(PHLWORKSPACE pWorkspace, PHLMONITOR pMonitor) {
             const CBox windowBoxNoOffset = w->getFullWindowBoundingBox();
             const CBox monitorBox        = {pMonitor->m_position, pMonitor->m_size};
             if (windowBoxNoOffset.intersection(monitorBox) != windowBoxNoOffset) // on edges between multiple monitors
-                g_pHyprRenderer->damageWindow(w, true);
+                Render::renderer()->damageWindow(w, true);
         }
 
         if (pWorkspace->type() == Workspace::eWorkspaceType::SPECIAL)
-            g_pHyprRenderer->damageWindow(w, true); // hack for special too because it can cross multiple monitors
+            Render::renderer()->damageWindow(w, true); // hack for special too because it can cross multiple monitors
     }
 
     // damage any workspace window that is on any monitor
@@ -121,7 +125,7 @@ static void preDamageWorkspace(PHLWORKSPACE pWorkspace, PHLMONITOR pMonitor) {
         if (!validMapped(w) || w->presentation().workspace() != pWorkspace || (w->m_state & Desktop::View::WINDOW_STATE_PINNED))
             continue;
 
-        g_pHyprRenderer->damageWindow(w);
+        Render::renderer()->damageWindow(w);
     }
 }
 
@@ -142,12 +146,17 @@ static void handleUpdate(CAnimatedVariable<VarType>& av, bool warp) {
         animationsDisabled = animationsDisabled || ls->m_ruleApplicator->noanim().valueOrDefault();
     }
 
-    const auto STEP = av.getCurveStep();
+    const auto STEP           = av.getCurveStep();
+    bool       stillAnimating = false;
 
     if constexpr (std::same_as<VarType, CHyprColor>)
-        updateColorVariable(av, STEP.value, STEP.finished || animationsDisabled);
+        stillAnimating = updateColorVariable(av, STEP.value, STEP.finished || animationsDisabled);
     else
-        updateVariable<VarType>(av, STEP.value, STEP.finished || animationsDisabled);
+        stillAnimating = updateVariable<VarType>(av, STEP.value, STEP.finished || animationsDisabled);
+
+    // warp() already ran the update callback, and av may be gone by now
+    if (!stillAnimating)
+        return;
 
     av.onUpdate();
 }
@@ -269,7 +278,7 @@ void CHyprAnimationManager::tick() {
         else if (owner.layer) {
             CBox expandBox = owner.layer->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             expandBox.expand(5);
-            g_pHyprRenderer->damageBox(expandBox);
+            Render::renderer()->damageBox(expandBox);
         }
     }
 
@@ -317,7 +326,7 @@ void CHyprAnimationManager::tick() {
                     if (!validMapped(w) || w->presentation().workspace() != owner.workspace || (w->m_state & Desktop::View::WINDOW_STATE_PINNED))
                         continue;
 
-                    g_pHyprRenderer->damageWindow(w);
+                    Render::renderer()->damageWindow(w);
                 }
             }
         } else if (owner.layer) {
@@ -327,7 +336,7 @@ void CHyprAnimationManager::tick() {
 
                 CBox expandBox = owner.layer->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
                 expandBox.expand(5);
-                g_pHyprRenderer->damageBox(expandBox);
+                Render::renderer()->damageBox(expandBox);
             }
         }
 
@@ -348,7 +357,7 @@ void CHyprAnimationManager::frameTick() {
     if (!MANUALTICK && !shouldTickForNext())
         return;
 
-    if UNLIKELY (!g_pCompositor->m_sessionActive || !std::ranges::any_of(State::monitorState()->monitors(), [](const auto& mon) { return mon->m_enabled && mon->m_output; }))
+    if UNLIKELY (!Core::compositor()->m_sessionActive || !std::ranges::any_of(State::monitorState()->monitors(), [](const auto& mon) { return mon->m_enabled && mon->m_output; }))
         return;
 
     if (!m_lastTickValid || m_lastTickTimer.getMillis() >= 1.0f) {
@@ -375,7 +384,7 @@ void CHyprAnimationManager::scheduleTick() {
 
     m_tickScheduled = true;
 
-    if (!m_animationTimer || !g_pEventLoopManager) {
+    if (!m_animationTimer || !EventLoop::mgr()) {
         m_tickScheduled = false;
         return;
     }

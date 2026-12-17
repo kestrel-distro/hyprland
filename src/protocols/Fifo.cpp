@@ -93,7 +93,7 @@ CFifoResource::CFifoResource(UP<CWpFifoV1>&& resource_, SP<CWLSurfaceResource> s
                         const auto  alphaModifier = dynamicPointerCast<Desktop::View::IAlphaModifiable>(view);
                         const bool  isVisible     = (view->mapped() && view->acceptsInput() && (!alphaModifier || alphaModifier->alphaNonZero()) && //
                                                      (!window || std::ranges::any_of(State::monitorState()->monitors(), [window](const auto& mon) {
-                                                    return g_pHyprRenderer->shouldRenderWindow(window, mon);
+                                                    return Render::renderer()->shouldRenderWindow(window, mon);
                                                      })));
                         if (isVisible)
                             shouldLock = true;
@@ -206,12 +206,13 @@ bool CFifoManagerResource::good() {
 }
 
 CFifoProtocol::CFifoProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
-    static auto P = Event::bus()->m_events.monitor.added.listen([this](PHLMONITOR M) {
-        M->m_events.presented.listenStatic([this, m = PHLMONITORREF{M}](const Time::steady_tp&) {
+    m_listeners.newMonitor = Event::bus()->m_events.monitor.newMon.listen([](PHLMONITOR M) {
+        M->m_events.presented.listenStatic([m = PHLMONITORREF{M}](const Time::steady_tp&) {
             if (!m || !PROTO::fifo)
                 return;
 
-            onMonitorPresent(m.lock());
+            // the listener outlives us, go through PROTO
+            PROTO::fifo->onMonitorPresent(m.lock());
         });
     });
 }

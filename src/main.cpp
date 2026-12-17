@@ -269,8 +269,8 @@ int main(int argc, char** argv) {
     // let's init the compositor.
     // it initializes basic Wayland stuff in the constructor.
     try {
-        g_pCompositor                       = makeUnique<CCompositor>(verifyConfig);
-        g_pCompositor->m_explicitConfigPath = configPath;
+        Core::compositor()                       = makeUnique<Core::CCompositor>(verifyConfig);
+        Core::compositor()->m_explicitConfigPath = configPath;
     } catch (const std::exception& e) {
         std::println(stderr, "Hyprland threw in ctor: {}\nCannot continue.", e.what());
         return 1;
@@ -281,19 +281,19 @@ int main(int argc, char** argv) {
     bool watchdogOk = watchdogFd > 0;
 
     if (watchdogFd > 0)
-        watchdogOk = g_pCompositor->setWatchdogFd(watchdogFd);
+        watchdogOk = Core::compositor()->setWatchdogFd(watchdogFd);
     if (safeMode)
-        g_pCompositor->m_safeMode = true;
+        Core::compositor()->m_safeMode = true;
 
     if (startLocked) {
-        g_pCompositor->m_startLocked        = true;
-        g_pCompositor->m_startLockedCommand = startLockedCommand;
+        Core::compositor()->m_startLocked        = true;
+        Core::compositor()->m_startLockedCommand = startLockedCommand;
     }
 
     if (!watchdogOk && !verifyConfig)
         LOG(Log::WARN, "WARNING: Hyprland is being launched without start-hyprland. This is highly advised against.");
 
-    g_pCompositor->initServer(socketName, socketFd);
+    Core::compositor()->initServer(socketName, socketFd);
 
     // Tell scx_kestrel this is the compositor (hint 1). A no-op on a stock
     // kernel. Re-applied once after startup so threads created during
@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
         int      sinceReclaim = COOLOFF;
 
         auto allDisplaysOff = [] {
-            if (!g_pCompositor)
+            if (!Core::compositor())
                 return false;
             bool any = false;
             for (const auto& monitor : State::monitorState()->monitors()) {
@@ -391,8 +391,8 @@ int main(int argc, char** argv) {
             const bool displaysOff = allDisplaysOff();
 
             uint64_t frames = lastFrames;
-            if (g_pHyprRenderer)
-                frames = g_pHyprRenderer->m_kestrelFrameCounter.load(std::memory_order_relaxed);
+            if (Render::renderer())
+                frames = Render::renderer()->m_kestrelFrameCounter.load(std::memory_order_relaxed);
 
             const uint64_t delta = frames - lastFrames;
             lastFrames           = frames;
@@ -416,11 +416,11 @@ int main(int argc, char** argv) {
         }
     }).detach();
 
-    g_pCompositor->startCompositor();
+    Core::compositor()->startCompositor();
 
-    g_pCompositor->cleanup();
+    Core::compositor()->cleanup();
 
-    g_pCompositor.reset();
+    Core::compositor().reset();
 
     LOG(Log::DEBUG, "Hyprland has reached the end.");
 

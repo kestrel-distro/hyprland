@@ -41,6 +41,10 @@ Config::CCornersData CWindowRuleApplicator::roundingValue() const {
     return m_rounding.first.valueOr(*sc<Config::CCornersData*>(PROUNDING.ptr()));
 }
 
+void CWindowRuleApplicator::removeCustomProp(CWindowRuleEffectContainer::storageType effect) {
+    std::erase_if(m_otherProps.props, [effect](const auto& el) { return effect == el.first; });
+}
+
 std::unordered_set<CWindowRuleEffectContainer::storageType> CWindowRuleApplicator::resetProps(std::underlying_type_t<eRuleProperty> props, Types::eOverridePriority prio) {
     std::unordered_set<CWindowRuleEffectContainer::storageType> effectsNuked;
 
@@ -62,6 +66,7 @@ std::unordered_set<CWindowRuleEffectContainer::storageType> CWindowRuleApplicato
                                std::pair{std::ref(m_noGlow), [this] { return noGlowEffect(); }},
                                std::pair{std::ref(m_noWobble), [this] { return noWobbleEffect(); }},
                                std::pair{std::ref(m_noShortcutsInhibit), [this] { return noShortcutsInhibitEffect(); }},
+                               std::pair{std::ref(m_shortcutsInhibit), [this] { return shortcutsInhibitEffect(); }},
                                std::pair{std::ref(m_opaque), [this] { return opaqueEffect(); }},
                                std::pair{std::ref(m_dimAround), [this] { return dimAroundEffect(); }},
                                std::pair{std::ref(m_RGBX), [this] { return RGBXEffect(); }},
@@ -85,6 +90,7 @@ std::unordered_set<CWindowRuleEffectContainer::storageType> CWindowRuleApplicato
                                std::pair{std::ref(m_scrollMouse), [this] { return scrollMouseEffect(); }},
                                std::pair{std::ref(m_scrollTouchpad), [this] { return scrollTouchpadEffect(); }},
                                std::pair{std::ref(m_animationStyle), [this] { return animationStyleEffect(); }},
+                               std::pair{std::ref(m_decorations), [this] { return decorationsEffect(); }},
                                std::pair{std::ref(m_maxSize), [this] { return maxSizeEffect(); }},
                                std::pair{std::ref(m_minSize), [this] { return minSizeEffect(); }},
                                std::pair{std::ref(m_activeBorderColor), [this] { return activeBorderColorEffect(); }},
@@ -121,18 +127,20 @@ CWindowRuleApplicator::SRuleResult CWindowRuleApplicator::applyDynamicRule(const
                     break;
                 }
 
-                // custom type, add to our vec
+                // dynamic type, add to our vec
+                const auto& TYPED = std::get<STypedRuleValue>(value);
+
                 if (!m_otherProps.props.contains(key)) {
                     m_otherProps.props.emplace(key,
                                                makeUnique<SCustomPropContainer>(SCustomPropContainer{
                                                    .idx      = key,
                                                    .propMask = rule->getPropertiesMask(),
-                                                   .effect   = effect,
+                                                   .value    = TYPED,
                                                }));
                 } else {
                     auto& e = m_otherProps.props[key];
                     e->propMask |= rule->getPropertiesMask();
-                    e->effect = effect;
+                    e->value = TYPED;
                 }
 
                 break;
@@ -160,6 +168,11 @@ CWindowRuleApplicator::SRuleResult CWindowRuleApplicator::applyDynamicRule(const
             case WINDOW_RULE_EFFECT_ANIMATION: {
                 m_animationStyle.first.set(std::get<std::string>(value), Types::PRIORITY_WINDOW_RULE);
                 m_animationStyle.second |= rule->getPropertiesMask();
+                break;
+            }
+            case WINDOW_RULE_EFFECT_DECORATIONS: {
+                m_decorations.first.set(std::get<std::string>(value), Types::PRIORITY_WINDOW_RULE);
+                m_decorations.second |= rule->getPropertiesMask();
                 break;
             }
             case WINDOW_RULE_EFFECT_BORDER_COLOR: {
@@ -356,6 +369,11 @@ CWindowRuleApplicator::SRuleResult CWindowRuleApplicator::applyDynamicRule(const
             case WINDOW_RULE_EFFECT_NO_SHORTCUTS_INHIBIT: {
                 m_noShortcutsInhibit.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
                 m_noShortcutsInhibit.second |= rule->getPropertiesMask();
+                break;
+            }
+            case WINDOW_RULE_EFFECT_SHORTCUTS_INHIBIT: {
+                m_shortcutsInhibit.first.set(std::get<bool>(value), Types::PRIORITY_WINDOW_RULE);
+                m_shortcutsInhibit.second |= rule->getPropertiesMask();
                 break;
             }
             case WINDOW_RULE_EFFECT_OPAQUE: {
@@ -646,7 +664,7 @@ void CWindowRuleApplicator::propertiesChanged(std::underlying_type_t<eRuleProper
     m_window->presentation().refreshValues();
 
     if (needsRelayout)
-        g_pDecorationPositioner->forceRecalcFor(m_window.lock());
+        Render::decorationPositioner()->forceRecalcFor(m_window.lock());
 
     // for plugins
     Event::bus()->m_events.window.updateRules.emit(m_window.lock());

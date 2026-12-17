@@ -8,7 +8,9 @@
 #include "helpers/time/Time.hpp"
 
 class CWLSurfaceResource;
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 struct SSurfaceState;
 
 class CCommitTimerResource {
@@ -59,6 +61,10 @@ class CCommitTimingProtocol : public IWaylandProtocol {
     //
     std::vector<UP<CCommitTimingManagerResource>> m_managers;
     std::vector<UP<CCommitTimerResource>>         m_timers;
+
+    struct {
+        CHyprSignalListener newMonitor;
+    } m_listeners;
 
     friend class CCommitTimingManagerResource;
     friend class CCommitTimerResource;

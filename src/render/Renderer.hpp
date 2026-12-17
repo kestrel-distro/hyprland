@@ -41,14 +41,34 @@
 #include "Texture.hpp"
 
 #include <hyprgraphics/resource/resources/TextResource.hpp>
+#include "../helpers/memory/ManagerRegistry.hpp"
+
+namespace Event {
+    class CEventBus;
+}
+namespace EventLoop {
+    class CEventLoopManager;
+}
+namespace Render::GL {
+    class CHyprOpenGLImpl;
+}
+namespace Config {
+    class IConfigManager;
+}
 
 struct SMonitorRule;
 class CInputPopup;
 class IHLBuffer;
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 class CToplevelExportProtocolManager;
-class CInputManager;
-struct SSessionLockSurface;
+namespace Input {
+    class CInputManager;
+}
+namespace SessionLock {
+    struct SSessionLockSurface;
+}
 struct SBackdropScope;
 namespace Screenshare {
     class CScreenshareFrame;
@@ -81,7 +101,7 @@ namespace Render {
         GL::CFramebufferBindingGuard m_bindings;
     };
 
-    class IHyprRenderer {
+    class IHyprRenderer : public Core::Manager<Event::CEventBus, EventLoop::CEventLoopManager, Render::GL::CHyprOpenGLImpl, Config::IConfigManager> {
       public:
         IHyprRenderer();
         virtual ~IHyprRenderer();
@@ -139,6 +159,7 @@ namespace Render {
         virtual SRenderResult               endRender(const std::function<void()>& renderingDoneCallback = {}) = 0;
         virtual void                        submitImplicitSync()                                               = 0;
         virtual void                        abortRender();
+        virtual void                        syncPendingBufferUses();
         CRenderContext&                     context();
 
         NColorManagement::PImageDescription workBufferImageDescription(CRenderContext& ctx);
@@ -304,7 +325,7 @@ namespace Render {
         void renderWindow(CRenderContext& ctx, PHLWINDOW, PHLMONITOR, const SWindowRenderPresentation&, const Time::steady_tp&, bool, eRenderPassMode, bool ignorePosition = false,
                           bool standalone = false);
         void renderLayer(CRenderContext& ctx, PHLLS, PHLMONITOR, const Time::steady_tp&, bool popups = false, bool lockscreen = false, bool workspaceScene = false);
-        void renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLockSurface>, PHLMONITOR, const Time::steady_tp&);
+        void renderSessionLockSurface(CRenderContext& ctx, WP<SessionLock::SSessionLockSurface>, PHLMONITOR, const Time::steady_tp&);
         void renderDragIcon(CRenderContext& ctx, PHLMONITOR, const Time::steady_tp&);
         void renderIMEPopup(CRenderContext& ctx, CInputPopup*, PHLMONITOR, const Time::steady_tp&);
         void renderSessionLockPrimer(CRenderContext& ctx, PHLMONITOR pMonitor);
@@ -335,20 +356,25 @@ namespace Render {
 
         std::vector<SP<IRenderbuffer>> m_renderbuffers;
         std::vector<PHLWINDOWREF>      m_renderUnfocused;
-        SP<CEventLoopTimer>            m_renderUnfocusedTimer;
+        SP<EventLoop::CEventLoopTimer> m_renderUnfocusedTimer;
 
         friend class CRenderPass;
         friend class Render::GL::CHyprOpenGLImpl;
-        friend class CToplevelExportFrame;
         friend class Screenshare::CScreenshareFrame;
-        friend class CInputManager;
+        friend class Input::CInputManager;
         friend class Pointer::CPointerManager;
         friend class Monitor::CMonitor;
-        friend class CMonitorFrameScheduler;
         friend class CMonitorScene;
 
       private:
         bool m_renderingMonitor = false;
+
+        struct {
+            CHyprSignalListener keyboardKey;
+            CHyprSignalListener mouseMove;
+            CHyprSignalListener monitorFocused;
+            CHyprSignalListener windowUpdateRules;
+        } m_listeners;
 
         bool shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode);
         void renderMonitorBackground(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time, PHLWORKSPACE workspace, eSceneMode mode);
@@ -359,4 +385,6 @@ namespace Render {
 
 }
 
-inline UP<Render::IHyprRenderer> g_pHyprRenderer;
+namespace Render {
+    UP<IHyprRenderer>& renderer();
+}

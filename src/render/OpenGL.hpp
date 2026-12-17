@@ -42,11 +42,24 @@
 #include "gl/GLRenderbuffer.hpp"
 #include "pass/TexPassElement.hpp"
 #include "WindowRenderPresentation.hpp"
+#include "../helpers/memory/ManagerRegistry.hpp"
+
+namespace Config {
+    class IConfigManager;
+}
+namespace Event {
+    class CEventBus;
+}
+namespace EventLoop {
+    class CEventLoopManager;
+}
 
 #define GLFB(ifb) dc<CGLFramebuffer*>(ifb.get())
 
 struct gbm_device;
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 namespace Render {
     class IHyprRenderer;
 }
@@ -133,7 +146,7 @@ namespace Render::GL {
         friend class CHyprOpenGLImpl;
     };
 
-    class CHyprOpenGLImpl {
+    class CHyprOpenGLImpl : public Core::Manager<Config::IConfigManager, Event::CEventBus, EventLoop::CEventLoopManager> {
       public:
         CHyprOpenGLImpl();
         ~CHyprOpenGLImpl();
@@ -195,6 +208,7 @@ namespace Render::GL {
         bool begin(CRenderContext& ctx, PHLMONITOR, const CRegion& damage, SP<IFramebuffer> fb = nullptr, std::optional<CRegion> finalDamage = {});
         void beginSimple(CRenderContext& ctx, PHLMONITOR, const CRegion& damage, SP<IRenderbuffer> rb = nullptr, SP<IFramebuffer> fb = nullptr);
         void end(CRenderContext& ctx);
+        void checkResetStatus();
 
         void renderRect(CRenderContext& ctx, const CBox&, const CHyprColor&, SRectRenderData data);
         void renderTexture(CRenderContext& ctx, SP<ITexture>, const CBox&, STextureRenderData data);
@@ -322,38 +336,44 @@ namespace Render::GL {
         std::array<bool, CAP_STATUS_END> m_capStatus = {};
 
         // shadowed GL state, all initialized to the GL defaults
-        GLenum                  m_activeTexture    = GL_TEXTURE0;
-        GLuint                  m_boundArrayBuffer = 0;
-        GLuint                  m_boundDrawFB      = 0;
-        GLuint                  m_boundReadFB      = 0;
-        GLenum                  m_blendSFactor     = GL_ONE;
-        GLenum                  m_blendDFactor     = GL_ZERO;
+        GLenum                         m_activeTexture    = GL_TEXTURE0;
+        GLuint                         m_boundArrayBuffer = 0;
+        GLuint                         m_boundDrawFB      = 0;
+        GLuint                         m_boundReadFB      = 0;
+        GLenum                         m_blendSFactor     = GL_ONE;
+        GLenum                         m_blendDFactor     = GL_ZERO;
 
-        std::vector<SDRMFormat> m_drmFormats;
-        bool                    m_hasModifiers  = false;
-        bool                    m_fp16Supported = false;
+        std::vector<SDRMFormat>        m_drmFormats;
+        bool                           m_hasModifiers  = false;
+        bool                           m_fp16Supported = false;
 
-        int                     m_drmFD = -1;
-        std::string             m_extensions;
+        int                            m_drmFD = -1;
+        std::string                    m_extensions;
 
-        bool                    m_blend       = false;
-        bool                    m_cmSupported = true;
+        bool                           m_blend       = false;
+        bool                           m_cmSupported = true;
 
-        SP<CShader>             m_finalScreenShader;
-        GLuint                  m_currentProgram;
+        SP<CShader>                    m_finalScreenShader;
+        GLuint                         m_currentProgram = 0;
 
-        SP<CEventLoopTimer>     m_shaderCompilerReleaseTimer;
+        SP<EventLoop::CEventLoopTimer> m_shaderCompilerReleaseTimer;
 
-        void                    scheduleShaderCompilerRelease();
-        void                    initDRMFormats();
-        void                    initEGL(bool gbm);
-        EGLDeviceEXT            eglDeviceFromDRMFD(int drmFD);
+        void                           scheduleShaderCompilerRelease();
+        void                           initDRMFormats();
+        void                           initEGL(bool gbm);
+        EGLDeviceEXT                   eglDeviceFromDRMFD(int drmFD);
+        void                           addLastPressToHistory(const Vector2D& pos, bool killing, bool touch);
 
         // for the final shader
         std::array<CTimer, POINTER_PRESSED_HISTORY_LENGTH>   m_pressedHistoryTimers    = {};
         std::array<Vector2D, POINTER_PRESSED_HISTORY_LENGTH> m_pressedHistoryPositions = {};
         GLint                                                m_pressedHistoryKilled    = 0;
         GLint                                                m_pressedHistoryTouched   = 0;
+
+        struct {
+            CHyprSignalListener mouseButton;
+            CHyprSignalListener touchDown;
+        } m_listeners;
 
         //
         std::optional<std::vector<uint64_t>> getModsForFormat(EGLint format);
@@ -381,5 +401,5 @@ namespace Render::GL {
         friend class CDualKawaseBlurProvider;
     };
 
-    inline UP<CHyprOpenGLImpl> g_pHyprOpenGL;
+    UP<CHyprOpenGLImpl>& gl();
 }

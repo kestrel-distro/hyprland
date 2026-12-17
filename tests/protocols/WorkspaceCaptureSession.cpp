@@ -15,11 +15,11 @@
 #include <ipc/s2/Impl.hpp>
 #include <ipc/s2/S2.hpp>
 #include <layout/target/WindowTarget.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
-#include <managers/SessionLockManager.hpp>
-#include <managers/permissions/DynamicPermissionManager.hpp>
-#include <managers/screenshare/ScreenshareManager.hpp>
-#include <managers/screenshare/WorkspaceCaptureSource.hpp>
+#include <eventLoop/EventLoopManager.hpp>
+#include <sessionLock/SessionLockManager.hpp>
+#include <permissions/DynamicPermissionManager.hpp>
+#include <screenshare/ScreenshareManager.hpp>
+#include <screenshare/WorkspaceCaptureSource.hpp>
 #include <output/Monitor.hpp>
 #include <output/MonitorResources.hpp>
 #include <pointer/PointerManager.hpp>
@@ -243,8 +243,8 @@ class CSessionTestRenderbuffer : public Render::IRenderbuffer {
         ;
     }
     void unbind() override {
-        EXPECT_TRUE(g_pHyprRenderer->context().m_renderingCapture);
-        EXPECT_TRUE(g_pHyprRenderer->context().m_blockSurfaceFeedback);
+        EXPECT_TRUE(Render::renderer()->context().m_renderingCapture);
+        EXPECT_TRUE(Render::renderer()->context().m_blockSurfaceFeedback);
         ++m_unbinds;
     }
 
@@ -445,9 +445,9 @@ class CWorkspaceCaptureSessionTest : public ::testing::Test {
         m_display.reset(wl_display_create());
         ASSERT_NE(m_display, nullptr);
 
-        m_previousCompositor  = std::move(g_pCompositor);
-        m_previousEventLoop   = std::move(g_pEventLoopManager);
-        m_previousRenderer    = std::move(g_pHyprRenderer);
+        m_previousCompositor  = std::move(Core::compositor());
+        m_previousEventLoop   = std::move(EventLoop::mgr());
+        m_previousRenderer    = std::move(Render::renderer());
         m_previousScreenshare = std::move(Screenshare::mgr());
         m_previousWindows     = std::move(Desktop::windowState());
         m_previousEventBus    = std::move(Event::bus());
@@ -457,31 +457,31 @@ class CWorkspaceCaptureSessionTest : public ::testing::Test {
         m_previousTree        = std::move(Config::animationTree());
         m_installedGlobals    = true;
 
-        Event::bus()                      = makeUnique<Event::CEventBus>();
-        Desktop::windowState()            = makeUnique<Desktop::CWindowState>();
-        g_pCompositor                     = makeUnique<CCompositor>(true);
-        g_pCompositor->m_wlDisplay        = m_display.get();
-        g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-        g_pCompositor->m_drm.fd           = -1;
-        g_pCompositor->m_drmRenderNode.fd = -1;
+        Event::bus()                           = makeUnique<Event::CEventBus>();
+        Desktop::windowState()                 = makeUnique<Desktop::CWindowState>();
+        Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+        Core::compositor()->m_wlDisplay        = m_display.get();
+        Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+        Core::compositor()->m_drm.fd           = -1;
+        Core::compositor()->m_drmRenderNode.fd = -1;
         // Socket2 is lazy and workspace destruction/successful copies use it.
         // An overlong UNIX path prevents binding any socket on the filesystem.
-        g_pCompositor->m_instancePath = std::string(128, 'x');
-        m_previousSocket2             = std::move(IPC::Socket2::sock());
-        IPC::Socket2::sock()          = makeUnique<IPC::Socket2::CSocket2>();
+        Core::compositor()->m_instancePath = std::string(128, 'x');
+        m_previousSocket2                  = std::move(IPC::Socket2::sock());
+        IPC::Socket2::sock()               = makeUnique<IPC::Socket2::CSocket2>();
         Aquamarine::SBackendImplementationOptions backend;
-        backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-        g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-        ASSERT_TRUE(g_pCompositor->m_aqBackend);
-        g_pCompositor->m_sessionActive = false;
-        g_pEventLoopManager            = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
-        Config::watcher()              = makeUnique<Config::CConfigWatcher>();
-        Config::mgr()                  = makeUnique<Config::Lua::CConfigManager>();
+        backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
+        Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+        ASSERT_TRUE(Core::compositor()->m_aqBackend);
+        Core::compositor()->m_sessionActive = false;
+        EventLoop::mgr()                    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+        Config::watcher()                   = makeUnique<Config::CConfigWatcher>();
+        Config::mgr()                       = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
         Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
-        g_pHyprRenderer         = makeUnique<CSessionTestRenderer>();
-        wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+        Render::renderer()      = makeUnique<CSessionTestRenderer>();
+        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
         Screenshare::mgr() = makeUnique<Screenshare::CScreenshareManager>();
 
         m_monitor              = makeMonitor({1080, 1920});
@@ -501,15 +501,15 @@ class CWorkspaceCaptureSessionTest : public ::testing::Test {
         m_workspace.reset();
         m_monitor.reset();
         IPC::Socket2::sock()    = std::move(m_previousSocket2);
-        g_pHyprRenderer         = std::move(m_previousRenderer);
+        Render::renderer()      = std::move(m_previousRenderer);
         Animation::mgr()        = std::move(m_previousAnimations);
         Config::animationTree() = std::move(m_previousTree);
         Config::mgr()           = std::move(m_previousConfig);
         Config::watcher()       = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
-        g_pEventLoopManager    = std::move(m_previousEventLoop);
-        g_pCompositor          = std::move(m_previousCompositor);
+        EventLoop::mgr()       = std::move(m_previousEventLoop);
+        Core::compositor()     = std::move(m_previousCompositor);
         Desktop::windowState() = std::move(m_previousWindows);
         Event::bus()           = std::move(m_previousEventBus);
     }
@@ -533,8 +533,8 @@ class CWorkspaceCaptureSessionTest : public ::testing::Test {
 
   private:
     bool                                 m_installedGlobals = false;
-    UP<CCompositor>                      m_previousCompositor;
-    UP<CEventLoopManager>                m_previousEventLoop;
+    UP<Core::CCompositor>                m_previousCompositor;
+    UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
     UP<Render::IHyprRenderer>            m_previousRenderer;
     UP<Screenshare::CScreenshareManager> m_previousScreenshare;
     UP<IPC::Socket2::CSocket2>           m_previousSocket2;
@@ -612,8 +612,10 @@ TEST_F(CWorkspaceCaptureSessionTest, MoveReplacesDisconnectListenerEvenWhenSizeI
 }
 
 TEST_F(CWorkspaceCaptureSessionTest, RemovalRetainsConstraintsAndAllowsNewSessionsAndFrames) {
-    auto state   = source();
-    auto session = Screenshare::mgr()->newSession(nullptr, state);
+    CConfigValue<Config::BOOL> PPERSIST("misc:workspace_persist_shared");
+    *PPERSIST.ptr() = false;
+    auto state      = source();
+    auto session    = Screenshare::mgr()->newSession(nullptr, state);
     ASSERT_TRUE(session);
     int  changes = 0, stops = 0;
     auto changed = session->m_events.constraintsChanged.listen([&] { ++changes; });
@@ -717,17 +719,17 @@ class CWorkspaceCaptureFrameTest : public CWorkspaceCaptureSessionTest {
         if (HasFatalFailure())
             return;
 
-        m_previousMonitors          = std::move(State::monitorState());
-        m_previousPermissions       = std::move(g_pDynamicPermissionManager);
-        m_previousSessionLock       = std::move(g_pSessionLockManager);
-        m_previousLockProtocol      = std::move(PROTO::sessionLock);
-        m_previousFadeouts          = std::move(Desktop::fadingOutState());
-        m_installedFrameGlobals     = true;
-        State::monitorState()       = makeUnique<CSessionTestMonitorState>(m_monitor);
-        g_pDynamicPermissionManager = makeUnique<CDynamicPermissionManager>();
-        PROTO::sessionLock          = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "workspace-capture-lock-test");
-        g_pSessionLockManager       = makeUnique<CSessionLockManager>();
-        Desktop::fadingOutState()   = makeUnique<Desktop::CFadingOutState>();
+        m_previousMonitors        = std::move(State::monitorState());
+        m_previousPermissions     = std::move(Permissions::mgr());
+        m_previousSessionLock     = std::move(SessionLock::mgr());
+        m_previousLockProtocol    = std::move(PROTO::sessionLock);
+        m_previousFadeouts        = std::move(Desktop::fadingOutState());
+        m_installedFrameGlobals   = true;
+        State::monitorState()     = makeUnique<CSessionTestMonitorState>(m_monitor);
+        Permissions::mgr()        = makeUnique<Permissions::CDynamicPermissionManager>();
+        PROTO::sessionLock        = makeUnique<CSessionLockProtocol>(&ext_session_lock_manager_v1_interface, 1, "workspace-capture-lock-test");
+        SessionLock::mgr()        = makeUnique<SessionLock::CSessionLockManager>();
+        Desktop::fadingOutState() = makeUnique<Desktop::CFadingOutState>();
 
         *CConfigValue<Config::BOOL>("ecosystem:enforce_permissions").ptr() = false;
         *CConfigValue<Config::BOOL>("misc:disable_hyprland_logo").ptr()    = true;
@@ -751,11 +753,11 @@ class CWorkspaceCaptureFrameTest : public CWorkspaceCaptureSessionTest {
         if (m_display)
             wl_display_destroy_clients(m_display.get());
         if (m_installedFrameGlobals) {
-            Desktop::fadingOutState()   = std::move(m_previousFadeouts);
-            g_pSessionLockManager       = std::move(m_previousSessionLock);
-            PROTO::sessionLock          = std::move(m_previousLockProtocol);
-            g_pDynamicPermissionManager = std::move(m_previousPermissions);
-            State::monitorState()       = std::move(m_previousMonitors);
+            Desktop::fadingOutState() = std::move(m_previousFadeouts);
+            SessionLock::mgr()        = std::move(m_previousSessionLock);
+            PROTO::sessionLock        = std::move(m_previousLockProtocol);
+            Permissions::mgr()        = std::move(m_previousPermissions);
+            State::monitorState()     = std::move(m_previousMonitors);
         }
         CWorkspaceCaptureSessionTest::TearDown();
     }
@@ -772,7 +774,7 @@ class CWorkspaceCaptureFrameTest : public CWorkspaceCaptureSessionTest {
     }
 
     CSessionTestRenderer& renderer() {
-        return sc<CSessionTestRenderer&>(*g_pHyprRenderer);
+        return sc<CSessionTestRenderer&>(*Render::renderer());
     }
 
     void capture(Screenshare::CScreenshareSession& session, bool dma = false, bool overlayCursor = false) {
@@ -811,13 +813,13 @@ class CWorkspaceCaptureFrameTest : public CWorkspaceCaptureSessionTest {
     uint32_t   m_nextID = 2;
 
   private:
-    bool                            m_installedFrameGlobals = false;
-    Hyprutils::OS::CFileDescriptor  m_socket;
-    UP<State::CMonitorStateTracker> m_previousMonitors;
-    UP<CDynamicPermissionManager>   m_previousPermissions;
-    UP<CSessionLockManager>         m_previousSessionLock;
-    UP<CSessionLockProtocol>        m_previousLockProtocol;
-    UP<Desktop::CFadingOutState>    m_previousFadeouts;
+    bool                                       m_installedFrameGlobals = false;
+    Hyprutils::OS::CFileDescriptor             m_socket;
+    UP<State::CMonitorStateTracker>            m_previousMonitors;
+    UP<Permissions::CDynamicPermissionManager> m_previousPermissions;
+    UP<SessionLock::CSessionLockManager>       m_previousSessionLock;
+    UP<CSessionLockProtocol>                   m_previousLockProtocol;
+    UP<Desktop::CFadingOutState>               m_previousFadeouts;
 };
 
 TEST_F(CWorkspaceCaptureFrameTest, EmptyAndRemovedFramesClearTransparentWithoutCopyFB) {
@@ -915,7 +917,7 @@ TEST_F(CWorkspaceCaptureFrameTest, StaleSessionBlocksDirectScanoutOnlyWhileSubmi
     auto                                         frame = session->nextFrame(false);
     // Exercise the real inactivity timer without dispatching unrelated events.
     std::this_thread::sleep_for(std::chrono::milliseconds(550));
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     ASSERT_TRUE(session->isStale());
     ASSERT_TRUE(session->isActive());
     EXPECT_FALSE(Screenshare::mgr()->isOutputDSBlocked(m_monitor));
@@ -1352,8 +1354,8 @@ TEST_F(CWorkspaceCaptureSceneTest, PendingPermissionDefersSceneAndDeniedPermissi
     auto shell                                                         = layer(ZWLR_LAYER_SHELL_V1_LAYER_TOP);
     *CConfigValue<Config::BOOL>("ecosystem:enforce_permissions").ptr() = true;
     for (const bool dma : {false, true}) {
-        g_pDynamicPermissionManager->clearConfigPermissions();
-        g_pDynamicPermissionManager->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_PENDING);
+        Permissions::mgr()->clearConfigPermissions();
+        Permissions::mgr()->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_PENDING);
         auto session = Screenshare::mgr()->newSession(m_client, source(HYPRLAND_WORKSPACE_IMAGE_CAPTURE_SOURCE_MANAGER_V1_CAPTURE_MODE_EVERYTHING));
         ASSERT_TRUE(session);
         std::vector<Screenshare::eScreenshareResult> results;
@@ -1367,8 +1369,8 @@ TEST_F(CWorkspaceCaptureSceneTest, PendingPermissionDefersSceneAndDeniedPermissi
         EXPECT_EQ(renderer().m_begins, begins);
         EXPECT_TRUE(target->m_readbacks.empty());
 
-        g_pDynamicPermissionManager->clearConfigPermissions();
-        g_pDynamicPermissionManager->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_ALLOW);
+        Permissions::mgr()->clearConfigPermissions();
+        Permissions::mgr()->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_ALLOW);
         renderer().m_elements->m_textures.clear();
         Screenshare::mgr()->onOutputCommit(m_monitor, false);
         EXPECT_TRUE(frame->done());
@@ -1378,8 +1380,8 @@ TEST_F(CWorkspaceCaptureSceneTest, PendingPermissionDefersSceneAndDeniedPermissi
         results.clear();
         frame = session->nextFrame(false);
         ASSERT_EQ(frame->share(target, {}, [&](auto result) { results.push_back(result); }), Screenshare::ERROR_NONE);
-        g_pDynamicPermissionManager->clearConfigPermissions();
-        g_pDynamicPermissionManager->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_DENY);
+        Permissions::mgr()->clearConfigPermissions();
+        Permissions::mgr()->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_DENY);
         renderer().m_elements->m_textures.clear();
         Screenshare::mgr()->onOutputCommit(m_monitor, false);
         EXPECT_TRUE(frame->done());
@@ -1626,7 +1628,7 @@ TEST_F(CWorkspaceCaptureFrameTest, SnapshotDemandRetainsRecentCopiesAndAcceptsPe
     EXPECT_TRUE(Screenshare::mgr()->needsWorkspaceCaptureSnapshot(window));
 
     std::this_thread::sleep_for(std::chrono::milliseconds(550));
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     ASSERT_TRUE(session->isActive());
     ASSERT_TRUE(session->isStale());
     EXPECT_FALSE(Screenshare::mgr()->needsWorkspaceCaptureSnapshot(window));
@@ -1727,8 +1729,8 @@ TEST_F(CWorkspaceCaptureFrameTest, SnapshotDemandRejectsPendingAndDeniedPermissi
 
     for (const auto mode : {PERMISSION_RULE_ALLOW_MODE_PENDING, PERMISSION_RULE_ALLOW_MODE_DENY, PERMISSION_RULE_ALLOW_MODE_ALLOW}) {
         SCOPED_TRACE(mode);
-        g_pDynamicPermissionManager->clearConfigPermissions();
-        g_pDynamicPermissionManager->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, mode);
+        Permissions::mgr()->clearConfigPermissions();
+        Permissions::mgr()->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, mode);
         EXPECT_EQ(Screenshare::mgr()->needsWorkspaceCaptureSnapshot(window), mode == PERMISSION_RULE_ALLOW_MODE_ALLOW);
         EXPECT_FALSE(frame->done());
         EXPECT_EQ(renderer().m_begins, 0);
@@ -1738,8 +1740,8 @@ TEST_F(CWorkspaceCaptureFrameTest, SnapshotDemandRejectsPendingAndDeniedPermissi
     ASSERT_TRUE(frame->done());
     frame.reset();
     EXPECT_TRUE(Screenshare::mgr()->needsWorkspaceCaptureSnapshot(window));
-    g_pDynamicPermissionManager->clearConfigPermissions();
-    g_pDynamicPermissionManager->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_DENY);
+    Permissions::mgr()->clearConfigPermissions();
+    Permissions::mgr()->addConfigPermissionRule(".*", PERMISSION_TYPE_SCREENCOPY, PERMISSION_RULE_ALLOW_MODE_DENY);
     EXPECT_FALSE(Screenshare::mgr()->needsWorkspaceCaptureSnapshot(window));
 }
 

@@ -1,19 +1,24 @@
 #include "LayoutManager.hpp"
 
 #include "../ipc/s2/S2.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
+#include "../fullscreen/FullscreenController.hpp"
 #include "space/Space.hpp"
 #include "target/Target.hpp"
 
 #include "../output/Monitor.hpp"
 #include "../Compositor.hpp"
-#include "../state/WorkspaceState.hpp"
+#include "../state/workspace/State.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/Group.hpp"
 #include "../desktop/view/window/WindowGroupMembership.hpp"
 #include "../event/EventBus.hpp"
 
 using namespace Layout;
+
+UP<CLayoutManager>& Layout::mgr() {
+    static UP<CLayoutManager> p;
+    return p;
+}
 
 CLayoutManager::CLayoutManager() = default;
 
@@ -78,11 +83,14 @@ void CLayoutManager::resizeTarget(const Vector2D& Δ, SP<ITarget> target, eRectC
         return;
     }
 
+    if (!target->space())
+        return;
+
     target->space()->resizeTarget(Δ, target, corner);
 }
 
 void CLayoutManager::setTargetGeom(const CBox& box, SP<ITarget> target) {
-    if (!target->floating())
+    if (!target->floating() || !target->space())
         return;
 
     target->space()->setTargetGeom(box, target);
@@ -104,7 +112,7 @@ Config::ErrorResult CLayoutManager::layoutMsg(const std::string_view& sv) {
 }
 
 void CLayoutManager::moveTarget(const Vector2D& Δ, SP<ITarget> target) {
-    if (!target->floating())
+    if (!target->floating() || !target->space())
         return;
 
     target->space()->moveTarget(Δ, target);

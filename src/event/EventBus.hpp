@@ -17,6 +17,7 @@
 #include <variant>
 #include <functional>
 #include <optional>
+#include "../helpers/memory/ManagerRegistry.hpp"
 
 namespace Render {
     class CRenderContext;
@@ -47,7 +48,7 @@ namespace Event {
         Desktop::View::eViewType type = Desktop::View::VIEW_TYPE_WINDOW;
     };
 
-    class CEventBus {
+    class CEventBus : public Core::Manager<> {
       public:
         CEventBus()  = default;
         ~CEventBus() = default;
@@ -112,6 +113,13 @@ namespace Event {
                 Event<PHLWINDOW, PHLWORKSPACE>                             moveToWorkspace;
                 Cancellable<PHLWINDOW>                                     bell;
             } window;
+
+            struct {
+                // window, decoration name, position local to the decoration
+                Event<PHLWINDOW, std::string, Vector2D> pointerMove;
+                // window, decoration name, button, pressed, position local to the decoration
+                Event<PHLWINDOW, std::string, uint32_t, bool, Vector2D> pointerButton;
+            } decoration;
 
             struct {
                 Event<PHLLS> opened;

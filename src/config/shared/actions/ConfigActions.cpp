@@ -14,14 +14,14 @@
 #include "../../../desktop/history/WindowHistoryTracker.hpp"
 #include "../../../desktop/history/WorkspaceHistoryTracker.hpp"
 #include "../../../Compositor.hpp"
-#include "../../../managers/SeatManager.hpp"
+#include "../../../seat/SeatManager.hpp"
 #include "../../../pointer/PointerManager.hpp"
 #include "../../../pointer/PointerController.hpp"
 #include "../../../ipc/s2/S2.hpp"
 #include "../../../keybinds/Manager.hpp"
-#include "../../../managers/input/InputManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../../input/InputManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/space/Space.hpp"
 #include "../../../layout/target/Target.hpp"
@@ -33,13 +33,12 @@
 #include "../../../protocols/InputCapture.hpp"
 #include "../../../event/EventBus.hpp"
 #include "../../../helpers/MiscFunctions.hpp"
-#include "../../../managers/XWaylandManager.hpp"
 #include "../../../layout/algorithm/Algorithm.hpp"
 #include "../../../layout/algorithm/tiled/master/MasterAlgorithm.hpp"
 #include "../../../layout/algorithm/tiled/monocle/MonocleAlgorithm.hpp"
 #include "../../../state/MonitorState.hpp"
-#include "../../../state/WorkspacePlacementController.hpp"
-#include "../../../state/WorkspaceState.hpp"
+#include "../../../state/workspace/PlacementController.hpp"
+#include "../../../state/workspace/State.hpp"
 #include "../../../state/workspace/Resolver.hpp"
 #include "../../../helpers/math/Expression.hpp"
 
@@ -51,7 +50,7 @@ using namespace Config;
 using namespace Config::Actions;
 
 UP<CActionState>& Actions::state() {
-    static UP<CActionState> p = makeUnique<CActionState>();
+    static UP<CActionState> p;
     return p;
 }
 
@@ -66,7 +65,7 @@ static void updateRelativeCursorCoords() {
         return;
 
     if (Desktop::focusState()->window())
-        Desktop::focusState()->window()->m_relativeCursorCoordsOnLastWarp = g_pInputManager->getMouseCoordsInternal() - Desktop::focusState()->window()->layoutBox().pos();
+        Desktop::focusState()->window()->m_relativeCursorCoordsOnLastWarp = Input::mgr()->getMouseCoordsInternal() - Desktop::focusState()->window()->layoutBox().pos();
 }
 
 static void switchToWindow(PHLWINDOW PWINDOWTOCHANGETO, bool forceFSCycle = false) {
@@ -78,7 +77,7 @@ static void switchToWindow(PHLWINDOW PWINDOWTOCHANGETO, bool forceFSCycle = fals
     if (PWINDOWTOCHANGETO == PLASTWINDOW || !PWINDOWTOCHANGETO)
         return;
 
-    auto constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     if (PLASTWINDOW && PLASTWINDOW->m_workspace == PWINDOWTOCHANGETO->m_workspace &&
         (Fullscreen::controller()->isFullscreen(PLASTWINDOW) && !Fullscreen::controller()->layoutManagedFS(PLASTWINDOW)))
@@ -89,9 +88,9 @@ static void switchToWindow(PHLWINDOW PWINDOWTOCHANGETO, bool forceFSCycle = fals
         PWINDOWTOCHANGETO->warpCursor();
 
         if (*PNOWARPS == 0 || *PFOLLOWMOUSE < 2) {
-            g_pInputManager->m_forcedFocus = PWINDOWTOCHANGETO;
-            g_pInputManager->simulateMouseMovement();
-            g_pInputManager->m_forcedFocus.reset();
+            Input::mgr()->m_forcedFocus = PWINDOWTOCHANGETO;
+            Input::mgr()->simulateMouseMovement();
+            Input::mgr()->m_forcedFocus.reset();
         }
 
         if (PLASTWINDOW && PLASTWINDOW->m_monitor != PWINDOWTOCHANGETO->m_monitor) {
@@ -114,7 +113,7 @@ static bool tryMoveFocusToMonitor(PHLMONITOR monitor) {
     static auto PFOLLOWMOUSE = CConfigValue<Config::INTEGER>("input:follow_mouse");
     static auto PNOWARPS     = CConfigValue<Config::BOOL>("cursor:no_warps");
 
-    auto        constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto        constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     const auto  PNEWMAINWORKSPACE = monitor->m_activeWorkspace;
     const auto  PNEWWORKSPACE     = monitor->m_activeSpecialWorkspace ? monitor->m_activeSpecialWorkspace : PNEWMAINWORKSPACE;
@@ -126,9 +125,9 @@ static bool tryMoveFocusToMonitor(PHLMONITOR monitor) {
         PNEWWINDOW->warpCursor();
 
         if (*PNOWARPS == 0 || *PFOLLOWMOUSE < 2) {
-            g_pInputManager->m_forcedFocus = PNEWWINDOW;
-            g_pInputManager->simulateMouseMovement();
-            g_pInputManager->m_forcedFocus.reset();
+            Input::mgr()->m_forcedFocus = PNEWWINDOW;
+            Input::mgr()->simulateMouseMovement();
+            Input::mgr()->m_forcedFocus.reset();
         }
     } else {
         Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_KEYBIND);
@@ -150,17 +149,7 @@ static std::string dirToString(Math::eDirection dir) {
 }
 
 static PHLWORKSPACE findOrCreateWorkspace(const State::Workspace::STarget target, bool isEmpty) {
-    if (!target.valid())
-        return nullptr;
-
-    auto ws = State::Workspace::state()->find(target);
-    if (!ws) {
-        const auto PMONITOR = Desktop::focusState()->monitor();
-        if (PMONITOR)
-            ws = State::Workspace::state()->create(target, PMONITOR, isEmpty);
-    }
-
-    return ws;
+    return State::Workspace::state()->findOrCreate(target, Desktop::focusState()->monitor(), isEmpty);
 }
 
 static PHLWORKSPACE findOrCreateWorkspace(const std::string& args, bool isEmpty) {
@@ -175,13 +164,13 @@ static PHLWORKSPACE resolveWorkspaceForChange(const std::string& args) {
     if (!PMONITOR)
         return nullptr;
 
+    // check before creating anything, a created workspace would be thrown away
     const auto PCURRENTWORKSPACE = PMONITOR->m_activeWorkspace;
-
-    auto       ws = findOrCreateWorkspace(args, true);
-    if (!ws)
+    if (!PCURRENTWORKSPACE)
         return nullptr;
 
-    if (!PCURRENTWORKSPACE)
+    auto ws = findOrCreateWorkspace(args, true);
+    if (!ws)
         return nullptr;
 
     // back_and_forth: if switching to current workspace, go to previous
@@ -250,10 +239,10 @@ ActionResult Actions::floatWindow(eTogglableAction action, std::optional<PHLWIND
     if (wantFloat == window->isFloating())
         return {};
 
-    if (g_layoutManager->dragController()->target())
-        g_layoutManager->endDragTarget();
+    if (Layout::mgr()->dragController()->target())
+        Layout::mgr()->endDragTarget();
 
-    g_layoutManager->changeFloatingMode(window->layoutTarget());
+    Layout::mgr()->changeFloatingMode(window->layoutTarget());
 
     // Rules can match the floating state (match = { float = ... }), and the
     // applicator holds whichever no_blur / opacity the *previous* state won.
@@ -339,12 +328,12 @@ ActionResult Actions::pinWindow(eTogglableAction action, std::optional<PHLWINDOW
 
     const auto PWORKSPACE = window->m_workspace;
     PWORKSPACE->rememberFocusedWindow(
-        Desktop::viewState()->hitTest().windowAt(g_pInputManager->getMouseCoordsInternal(), Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS));
+        Desktop::viewState()->hitTest().windowAt(Input::mgr()->getMouseCoordsInternal(), Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS));
 
     IPC::Socket2::sock()->postEvent({.event = "pin", .data = std::format("{:x},{}", rc<uintptr_t>(window.get()), sc<int>(wantPin))});
     Event::bus()->m_events.window.pin.emit(window);
 
-    g_pHyprRenderer->damageWindow(window, true);
+    Render::renderer()->damageWindow(window, true);
 
     return {};
 }
@@ -391,6 +380,42 @@ ActionResult Actions::fullscreenWindow(Fullscreen::eFullscreenMode internalMode,
     return {};
 }
 
+ActionResult Actions::fullscreenWindow(eTogglableAction action, Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> w) {
+    if (action == TOGGLE_ACTION_TOGGLE)
+        return fullscreenWindow(mode, layoutAware, w);
+
+    auto window = xtract(w);
+    if (!window)
+        return actionError("hl.window.fullscreen: no target", eActionErrorLevel::WARNING, eActionErrorCode::NO_TARGET);
+
+    // already in the requested state
+    if (Fullscreen::controller()->isFullscreen(window, mode) == (action == TOGGLE_ACTION_ENABLE))
+        return {};
+
+    return fullscreenWindow(mode, layoutAware, window);
+}
+
+ActionResult Actions::fullscreenWindow(eTogglableAction action, Fullscreen::eFullscreenMode internalMode, Fullscreen::eFullscreenMode clientMode, bool layoutAware,
+                                       std::optional<PHLWINDOW> w) {
+    auto window = xtract(w);
+    if (!window)
+        return {};
+
+    const auto CURRENT    = Fullscreen::controller()->getFullscreenModes(window);
+    const bool AT_DESIRED = CURRENT.internal == internalMode && CURRENT.client == clientMode;
+
+    // the non-togglable variant resets to none when the window is already in the requested state
+    switch (action) {
+        case TOGGLE_ACTION_TOGGLE:
+            return fullscreenWindow(CURRENT.internal == internalMode ? Fullscreen::FSMODE_NONE : internalMode, CURRENT.client == clientMode ? Fullscreen::FSMODE_NONE : clientMode,
+                                    layoutAware, window);
+        case TOGGLE_ACTION_ENABLE: return AT_DESIRED ? ActionResult{} : fullscreenWindow(internalMode, clientMode, layoutAware, window);
+        case TOGGLE_ACTION_DISABLE: return AT_DESIRED ? fullscreenWindow(internalMode, clientMode, layoutAware, window) : ActionResult{};
+    }
+
+    return {};
+}
+
 ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optional<PHLWINDOW> w) {
     auto window = xtract(w);
     if (!window)
@@ -402,12 +427,12 @@ ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optiona
     if (ws == window->m_workspace)
         return {};
 
-    auto       constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto       constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     const auto POLDWS = window->m_workspace;
 
     updateRelativeCursorCoords();
-    g_pHyprRenderer->damageWindow(window);
+    Render::renderer()->damageWindow(window);
 
     if (silent) {
         const auto OLDMIDDLE = window->middle();
@@ -450,8 +475,13 @@ ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optiona
 }
 
 ActionResult Actions::moveToWorkspace(const std::string& ws, bool silent, std::optional<PHLWINDOW> w) {
+    // nothing to move, don't create a workspace just to throw it away
+    const auto WINDOW = xtract(w);
+    if (!WINDOW)
+        return {};
+
     const auto WORKSPACE = findOrCreateWorkspace(ws, false);
-    const auto res       = Actions::moveToWorkspace(WORKSPACE, silent, w);
+    const auto res       = Actions::moveToWorkspace(WORKSPACE, silent, WINDOW);
     if (WORKSPACE)
         WORKSPACE->ready();
     return res;
@@ -487,7 +517,8 @@ ActionResult Actions::moveFocus(Math::eDirection dir) {
         }
     }
 
-    if (PWINDOWTOCHANGETO) {
+    // cycling can hand back the current window when there's nothing else, let the monitor fallback run then
+    if (PWINDOWTOCHANGETO && PWINDOWTOCHANGETO != PLASTWINDOW) {
         switchToWindow(PWINDOWTOCHANGETO,
                        (*PFULLCYCLE && *PNEWTAKESOVERFS == 1) && Fullscreen::controller()->isFullscreen(PLASTWINDOW) && !Fullscreen::controller()->layoutManagedFS(PLASTWINDOW));
         return {};
@@ -554,13 +585,17 @@ ActionResult Actions::focus(PHLWINDOW window) {
     if (!PWORKSPACE)
         return actionError("Window has no workspace", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
-    auto constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     updateRelativeCursorCoords();
 
     if (Desktop::focusState()->monitor() && Desktop::focusState()->monitor()->m_activeWorkspace != window->m_workspace &&
-        Desktop::focusState()->monitor()->m_activeSpecialWorkspace != window->m_workspace) // NOLINTNEXTLINE
+        Desktop::focusState()->monitor()->m_activeSpecialWorkspace != window->m_workspace) {
+        // the workspace change focuses its last window, don't let that pollute the focus history
+        PWORKSPACE->rememberFocusedWindow(window);
+        // NOLINTNEXTLINE
         Actions::changeWorkspace(PWORKSPACE);
+    }
 
     Desktop::focusState()->fullWindowFocus(window, Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW, nullptr, false);
     window->warpCursor();
@@ -578,7 +613,7 @@ ActionResult Actions::moveInDirection(Math::eDirection dir, std::optional<PHLWIN
 
     updateRelativeCursorCoords();
 
-    g_layoutManager->moveInDirection(window->layoutTarget(), dirToString(dir));
+    Layout::mgr()->moveInDirection(window->layoutTarget(), dirToString(dir));
     window->warpCursor();
 
     return {};
@@ -597,8 +632,11 @@ ActionResult Actions::swapInDirection(Math::eDirection dir, std::optional<PHLWIN
     if (!PWINDOWTOCHANGETO || PWINDOWTOCHANGETO == window)
         return actionError("No window to swap with in that direction", eActionErrorLevel::INFO, eActionErrorCode::NOT_FOUND);
 
+    if (Fullscreen::controller()->isFullscreen(PWINDOWTOCHANGETO))
+        return actionError("Can't swap with a fullscreen window", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
+
     updateRelativeCursorCoords();
-    g_layoutManager->switchTargets(window->layoutTarget(), PWINDOWTOCHANGETO->layoutTarget(), true);
+    Layout::mgr()->switchTargets(window->layoutTarget(), PWINDOWTOCHANGETO->layoutTarget(), true);
     window->warpCursor();
 
     return {};
@@ -619,7 +657,7 @@ ActionResult Actions::swapWith(PHLWINDOW other, std::optional<PHLWINDOW> w) {
         return actionError("Can't swap fullscreen window", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
     updateRelativeCursorCoords();
-    g_layoutManager->switchTargets(window->layoutTarget(), other->layoutTarget(), true);
+    Layout::mgr()->switchTargets(window->layoutTarget(), other->layoutTarget(), true);
     window->warpCursor();
 
     return {};
@@ -660,8 +698,10 @@ ActionResult Actions::center(std::optional<PHLWINDOW> w) {
         return actionError("No floating window found", eActionErrorLevel::INFO, eActionErrorCode::NOT_FOUND);
 
     const auto PMONITOR = window->m_monitor.lock();
+    if (!PMONITOR)
+        return actionError("Window has no monitor", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
-    g_layoutManager->setTargetGeom(
+    Layout::mgr()->setTargetGeom(
         CBox{PMONITOR->logicalBoxMinusReserved().middle() - window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL) / 2.F, window->layoutTarget()->position().size()},
         window->layoutTarget());
 
@@ -702,7 +742,7 @@ ActionResult Actions::resize(const Vector2D& size, bool relative, std::optional<
 
     const auto delta = relative ? size : size - window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
 
-    g_layoutManager->resizeTarget(delta, window->layoutTarget());
+    Layout::mgr()->resizeTarget(delta, window->layoutTarget());
 
     if (window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL).x > 1 && window->size(Desktop::View::IGeometric::GEOMETRIC_GOAL).y > 1)
         window->setHidden(false);
@@ -720,7 +760,7 @@ ActionResult Actions::move(const Vector2D& pos, bool relative, std::optional<PHL
 
     const auto delta = relative ? pos : pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
 
-    g_layoutManager->moveTarget(delta, window->layoutTarget());
+    Layout::mgr()->moveTarget(delta, window->layoutTarget());
 
     return {};
 }
@@ -767,7 +807,7 @@ ActionResult Actions::swapNext(const bool next, std::optional<PHLWINDOW> w) {
     if (!toSwap)
         return actionError("No window to swap with", eActionErrorLevel::INFO, eActionErrorCode::NOT_FOUND);
 
-    g_layoutManager->switchTargets(window->layoutTarget(), toSwap->layoutTarget(), false);
+    Layout::mgr()->switchTargets(window->layoutTarget(), toSwap->layoutTarget(), false);
     window->m_lastCycledWindow = toSwap;
     Desktop::focusState()->fullWindowFocus(window, Desktop::FOCUS_REASON_KEYBIND);
 
@@ -786,7 +826,7 @@ ActionResult Actions::alterZOrder(const std::string& mode, std::optional<PHLWIND
     else
         return std::unexpected(std::format("Bad z-order position: {}", mode));
 
-    g_pInputManager->simulateMouseMovement();
+    Input::mgr()->simulateMouseMovement();
 
     return {};
 }
@@ -839,7 +879,7 @@ ActionResult Actions::setProp(const std::string& PROP, const std::string& VAL, s
             const auto SIZE = calculateExpression();
             if (!SIZE) {
                 LOG(Log::ERR, "failed to parse {} as an expression", VAL);
-                throw "failed to parse expression";
+                return actionError("failed to parse expression", eActionErrorLevel::ERROR, eActionErrorCode::INVALID_ARGUMENT);
             }
             PWINDOW->m_ruleApplicator->maxSizeOverride(Desktop::Types::COverridableVar(*SIZE, Desktop::Types::PRIORITY_SET_PROP));
             PWINDOW->clampWindowSize(std::nullopt, PWINDOW->m_ruleApplicator->maxSize().value());
@@ -848,7 +888,7 @@ ActionResult Actions::setProp(const std::string& PROP, const std::string& VAL, s
             const auto SIZE = calculateExpression();
             if (!SIZE) {
                 LOG(Log::ERR, "failed to parse {} as an expression", VAL);
-                throw "failed to parse expression";
+                return actionError("failed to parse expression", eActionErrorLevel::ERROR, eActionErrorCode::INVALID_ARGUMENT);
             }
             PWINDOW->m_ruleApplicator->minSizeOverride(Desktop::Types::COverridableVar(*SIZE, Desktop::Types::PRIORITY_SET_PROP));
             PWINDOW->clampWindowSize(PWINDOW->m_ruleApplicator->minSize().value(), std::nullopt);
@@ -924,6 +964,8 @@ ActionResult Actions::setProp(const std::string& PROP, const std::string& VAL, s
             parsePropTrivial(PWINDOW->m_ruleApplicator->noWobble(), VAL);
         else if (PROP == "no_shortcuts_inhibit")
             parsePropTrivial(PWINDOW->m_ruleApplicator->noShortcutsInhibit(), VAL);
+        else if (PROP == "shortcuts_inhibit")
+            parsePropTrivial(PWINDOW->m_ruleApplicator->shortcutsInhibit(), VAL);
         else if (PROP == "dim_around")
             parsePropTrivial(PWINDOW->m_ruleApplicator->dimAround(), VAL);
         else if (PROP == "opaque")
@@ -1054,11 +1096,11 @@ ActionResult Actions::changeWorkspace(PHLWORKSPACE ws, bool noFocus) {
     if (!PMONITOR)
         return actionError("No focused monitor", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
-    auto constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     if (ws->type() == Workspace::eWorkspaceType::SPECIAL) {
         PMONITOR->setSpecialWorkspace(ws);
-        g_pInputManager->simulateMouseMovement();
+        Input::mgr()->simulateMouseMovement();
         return {};
     }
 
@@ -1073,7 +1115,8 @@ ActionResult Actions::changeWorkspace(PHLWORKSPACE ws, bool noFocus) {
 
     if (*PHIDESPECIALONWORKSPACECHANGE)
         PMONITORWORKSPACEOWNER->setSpecialWorkspace(nullptr);
-    PMONITORWORKSPACEOWNER->changeWorkspace(ws, false, true, noFocus);
+    PMONITORWORKSPACEOWNER->changeWorkspace(
+        ws, noFocus ? sc<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS) : Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
 
     if (noFocus) {
         // Everything else is only relevant when we want to change the focus.
@@ -1095,9 +1138,9 @@ ActionResult Actions::changeWorkspace(PHLWORKSPACE ws, bool noFocus) {
         Pointer::pointerController()->warpTo(middle);
     }
 
-    if (!g_pInputManager->m_lastFocusOnLS) {
+    if (!Input::mgr()->m_lastFocusOnLS) {
         if (Desktop::focusState()->surface())
-            g_pInputManager->sendMotionEventsToFocused();
+            Input::mgr()->sendMotionEventsToFocused();
     }
 
     const static auto PWARPONWORKSPACECHANGE = CConfigValue<Config::INTEGER>("cursor:warp_on_change_workspace");
@@ -1107,7 +1150,7 @@ ActionResult Actions::changeWorkspace(PHLWORKSPACE ws, bool noFocus) {
 
     if (WARP > 0) {
         auto PLAST     = ws->getLastFocusedWindow();
-        auto HLSurface = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.pointerFocus.lock());
+        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
 
         if (PLAST && (!HLSurface || HLSurface->view()->type() == Desktop::View::VIEW_TYPE_WINDOW))
             PLAST->warpCursor(WARP == 2);
@@ -1222,7 +1265,7 @@ ActionResult Actions::toggleSpecial(PHLWORKSPACE special) {
 
     if (*PWARPONTOGGLESPECIAL > 0) {
         auto PLAST     = focusedWorkspace->getLastFocusedWindow();
-        auto HLSurface = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.pointerFocus.lock());
+        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
 
         if (PLAST && (!HLSurface || HLSurface->view()->type() == Desktop::View::VIEW_TYPE_WINDOW))
             PLAST->warpCursor(*PWARPONTOGGLESPECIAL == 2);
@@ -1253,7 +1296,7 @@ ActionResult Actions::swapActiveWorkspaces(PHLMONITOR mon1, PHLMONITOR mon2) {
 }
 
 ActionResult Actions::layoutMessage(const std::string& msg) {
-    auto ret = g_layoutManager->layoutMsg(msg);
+    auto ret = Layout::mgr()->layoutMsg(msg);
     if (!ret)
         return std::unexpected(ret.error());
     return {};
@@ -1261,17 +1304,17 @@ ActionResult Actions::layoutMessage(const std::string& msg) {
 
 ActionResult Actions::moveCursor(const Vector2D& pos) {
     Pointer::pointerController()->warpTo(pos, true);
-    g_pInputManager->simulateMouseMovement();
+    Input::mgr()->simulateMouseMovement();
     return {};
 }
 
 ActionResult Actions::exit() {
     Event::bus()->m_events.exit.emit();
 
-    if (g_pCompositor->m_finalRequests)
+    if (Core::compositor()->m_finalRequests)
         return {};
 
-    g_pCompositor->stopCompositor();
+    Core::compositor()->stopCompositor();
     return {};
 }
 
@@ -1279,7 +1322,7 @@ ActionResult Actions::reloadConfig() {
     if (!Config::mgr()->configLoaded())
         return std::unexpected(std::string("Cannot trigger a reload while the config is already loading!"));
     // probably don't tear down state while stuff is actively running
-    g_pEventLoopManager->doLater([] { Config::mgr()->reload(); });
+    EventLoop::mgr()->doLater([] { Config::mgr()->reload(); });
     return {};
 }
 
@@ -1330,7 +1373,7 @@ ActionResult Actions::dpms(eTogglableAction action, std::optional<PHLMONITOR> mo
         }
 
         m->setDPMS(enable);
-        g_pCompositor->m_dpmsStateOn = enable;
+        Core::compositor()->m_dpmsStateOn = enable;
     }
 
     Pointer::mgr()->recheckEnteredOutputs();
@@ -1487,7 +1530,7 @@ ActionResult Actions::moveWindowOrGroup(Math::eDirection direction, std::optiona
         return {};
 
     if (!*PIGNOREGROUPLOCK && Desktop::windowState()->groupsLocked()) {
-        g_layoutManager->moveInDirection(window->layoutTarget(), dirToString(direction));
+        Layout::mgr()->moveInDirection(window->layoutTarget(), dirToString(direction));
         return {};
     }
 
@@ -1502,20 +1545,20 @@ ActionResult Actions::moveWindowOrGroup(Math::eDirection direction, std::optiona
 
     if (PWINDOWINDIR && PWINDOWINDIR->grouping().group()) {
         if (!*PIGNOREGROUPLOCK && (PWINDOWINDIR->grouping().group()->locked() || ISWINDOWGROUPLOCKED || ISWINDOWGROUPDENIED)) {
-            g_layoutManager->moveInDirection(window->layoutTarget(), dirToString(direction));
+            Layout::mgr()->moveInDirection(window->layoutTarget(), dirToString(direction));
             window->warpCursor();
         } else
             moveWindowIntoGroupHelper(window, PWINDOWINDIR);
     } else if (PWINDOWINDIR) {
         if ((!*PIGNOREGROUPLOCK && ISWINDOWGROUPLOCKED) || !ISWINDOWGROUP || (ISWINDOWGROUPSINGLE && window->grouping().rules() & Desktop::View::GROUP_SET_ALWAYS)) {
-            g_layoutManager->moveInDirection(window->layoutTarget(), dirToString(direction));
+            Layout::mgr()->moveInDirection(window->layoutTarget(), dirToString(direction));
             window->warpCursor();
         } else
             moveWindowOutOfGroupHelper(window, direction);
     } else if ((*PIGNOREGROUPLOCK || !ISWINDOWGROUPLOCKED) && ISWINDOWGROUP) {
         moveWindowOutOfGroupHelper(window, direction);
     } else if (!PWINDOWINDIR && !ISWINDOWGROUP) {
-        g_layoutManager->moveInDirection(window->layoutTarget(), dirToString(direction));
+        Layout::mgr()->moveInDirection(window->layoutTarget(), dirToString(direction));
         window->warpCursor();
     }
 
@@ -1545,42 +1588,42 @@ ActionResult Actions::pass(std::optional<PHLWINDOW> w) {
     if (!window)
         return {};
 
-    if (!g_pSeatManager->m_keyboard)
+    if (!Seat::mgr()->m_keyboard)
         return actionError("No keyboard connected", eActionErrorLevel::INFO, eActionErrorCode::NO_TARGET);
 
-    auto        constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto        constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     const auto& S             = *Config::Actions::state();
     const auto  XWTOXW        = window->backend().isX11() && Desktop::focusState()->window() && Desktop::focusState()->window()->backend().isX11();
-    const auto  LASTMOUSESURF = g_pSeatManager->m_state.pointerFocus.lock();
-    const auto  LASTKBSURF    = g_pSeatManager->m_state.keyboardFocus.lock();
+    const auto  LASTMOUSESURF = Seat::mgr()->m_state.pointerFocus.lock();
+    const auto  LASTKBSURF    = Seat::mgr()->m_state.keyboardFocus.lock();
 
     if (!XWTOXW) {
         if (S.m_lastCode != 0)
-            g_pSeatManager->setKeyboardFocus(window->wlSurface()->resource());
+            Seat::mgr()->setKeyboardFocus(window->wlSurface()->resource());
         else
-            g_pSeatManager->setPointerFocus(window->wlSurface()->resource(), {1, 1});
+            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), {1, 1});
     }
 
-    g_pSeatManager->sendKeyboardMods(g_pInputManager->hyprlandModsToXkb(g_pSeatManager->m_keyboard.lock(), g_pInputManager->getModsFromAllKBs()), 0, 0, 0);
+    Seat::mgr()->sendKeyboardMods(Input::mgr()->hyprlandModsToXkb(Seat::mgr()->m_keyboard.lock(), Input::mgr()->getModsFromAllKBs()), 0, 0, 0);
 
     if (S.m_passPressed == 1) {
         if (S.m_lastCode != 0)
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
         else
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_PRESSED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_PRESSED);
     } else if (S.m_passPressed == 0) {
         if (S.m_lastCode != 0)
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
         else
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_RELEASED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_RELEASED);
     } else {
         if (S.m_lastCode != 0) {
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, S.m_lastCode - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
         } else {
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_PRESSED);
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_RELEASED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_PRESSED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, S.m_lastMouseCode, WL_POINTER_BUTTON_STATE_RELEASED);
         }
     }
 
@@ -1589,20 +1632,20 @@ ActionResult Actions::pass(std::optional<PHLWINDOW> w) {
 
     if (window->backend().isX11()) {
         if (S.m_lastCode != 0) {
-            g_pSeatManager->m_state.keyboardFocus.reset();
-            g_pSeatManager->m_state.keyboardFocusResource.reset();
+            Seat::mgr()->m_state.keyboardFocus.reset();
+            Seat::mgr()->m_state.keyboardFocusResource.reset();
         } else {
-            g_pSeatManager->m_state.pointerFocus.reset();
-            g_pSeatManager->m_state.pointerFocusResource.reset();
+            Seat::mgr()->m_state.pointerFocus.reset();
+            Seat::mgr()->m_state.pointerFocusResource.reset();
         }
     }
 
-    const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - g_pInputManager->getMouseCoordsInternal();
+    const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - Input::mgr()->getMouseCoordsInternal();
 
     if (S.m_lastCode != 0)
-        g_pSeatManager->setKeyboardFocus(LASTKBSURF);
+        Seat::mgr()->setKeyboardFocus(LASTKBSURF);
     else
-        g_pSeatManager->setPointerFocus(LASTMOUSESURF, SL);
+        Seat::mgr()->setPointerFocus(LASTMOUSESURF, SL);
 
     return {};
 }
@@ -1612,71 +1655,71 @@ ActionResult Actions::pass(Input::ModifierMask modMask, uint32_t key, std::optio
 
     const bool isMouse = key >= 272 && key < 0x160; // mouse button range
 
-    if (!g_pSeatManager->m_keyboard && !isMouse)
+    if (!Seat::mgr()->m_keyboard && !isMouse)
         return actionError("No keyboard connected", eActionErrorLevel::INFO, eActionErrorCode::NO_TARGET);
 
-    auto        constraintGuard = g_pInputManager->pointerConstraints().suspend();
+    auto        constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
     const auto& S           = *Config::Actions::state();
     const auto  LASTSURFACE = Desktop::focusState()->surface();
 
     if (window) {
         if (!isMouse)
-            g_pSeatManager->setKeyboardFocus(window->wlSurface()->resource());
+            Seat::mgr()->setKeyboardFocus(window->wlSurface()->resource());
         else
-            g_pSeatManager->setPointerFocus(window->wlSurface()->resource(), {1, 1});
+            Seat::mgr()->setPointerFocus(window->wlSurface()->resource(), {1, 1});
 
         // if wl -> xwl, activate destination
         if (window->backend().isX11() && Desktop::focusState()->window() && !Desktop::focusState()->window()->backend().isX11())
-            g_pXWaylandManager->activateSurface(window->wlSurface()->resource(), true);
+            window->wlSurface()->activate(true);
         // if xwl -> xwl, send to current
         if (window->backend().isX11() && Desktop::focusState()->window() && Desktop::focusState()->window()->backend().isX11())
             window = nullptr;
     }
 
-    g_pSeatManager->sendKeyboardMods(g_pSeatManager->m_keyboard ? g_pInputManager->hyprlandModsToXkb(g_pSeatManager->m_keyboard.lock(), modMask) : 0, 0, 0, 0);
+    Seat::mgr()->sendKeyboardMods(Seat::mgr()->m_keyboard ? Input::mgr()->hyprlandModsToXkb(Seat::mgr()->m_keyboard.lock(), modMask) : 0, 0, 0, 0);
 
     if (S.m_passPressed == 1) {
         if (!isMouse)
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
         else
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_PRESSED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_PRESSED);
     } else if (S.m_passPressed == 0) {
         if (!isMouse)
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
         else
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_RELEASED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_RELEASED);
     } else {
         if (!isMouse) {
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
-            g_pSeatManager->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+            Seat::mgr()->sendKeyboardKey(S.m_timeLastMs, key - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
         } else {
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_PRESSED);
-            g_pSeatManager->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_RELEASED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_PRESSED);
+            Seat::mgr()->sendPointerButton(S.m_timeLastMs, key, WL_POINTER_BUTTON_STATE_RELEASED);
         }
     }
 
-    g_pSeatManager->sendKeyboardMods(0, 0, 0, 0);
+    Seat::mgr()->sendKeyboardMods(0, 0, 0, 0);
 
     if (!window)
         return {};
 
     if (window->backend().isX11()) {
         if (!isMouse) {
-            g_pSeatManager->m_state.keyboardFocus.reset();
-            g_pSeatManager->m_state.keyboardFocusResource.reset();
+            Seat::mgr()->m_state.keyboardFocus.reset();
+            Seat::mgr()->m_state.keyboardFocusResource.reset();
         } else {
-            g_pSeatManager->m_state.pointerFocus.reset();
-            g_pSeatManager->m_state.pointerFocusResource.reset();
+            Seat::mgr()->m_state.pointerFocus.reset();
+            Seat::mgr()->m_state.pointerFocusResource.reset();
         }
     }
 
-    const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - g_pInputManager->getMouseCoordsInternal();
+    const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - Input::mgr()->getMouseCoordsInternal();
 
     if (!isMouse)
-        g_pSeatManager->setKeyboardFocus(LASTSURFACE);
+        Seat::mgr()->setKeyboardFocus(LASTSURFACE);
     else
-        g_pSeatManager->setPointerFocus(LASTSURFACE, SL);
+        Seat::mgr()->setPointerFocus(LASTSURFACE, SL);
 
     return {};
 }
@@ -1727,12 +1770,12 @@ ActionResult Actions::mouse(const std::string& action) {
     const bool PRESSED = Config::Actions::state()->m_passPressed == 1;
 
     if (!PRESSED) {
-        if (g_layoutManager->dragController()->target())
-            g_layoutManager->endDragTarget();
+        if (Layout::mgr()->dragController()->target())
+            Layout::mgr()->endDragTarget();
         return {};
     }
 
-    if (g_layoutManager->dragController()->target())
+    if (Layout::mgr()->dragController()->target())
         return {};
 
     eMouseBindMode mode = MBIND_RESIZE;
@@ -1755,7 +1798,7 @@ ActionResult Actions::mouse(const std::string& action) {
         }
     }
 
-    const auto      MOUSECOORDS = g_pInputManager->getMouseCoordsInternal();
+    const auto      MOUSECOORDS = Input::mgr()->getMouseCoordsInternal();
     const PHLWINDOW PWINDOW = Desktop::viewState()->hitTest().windowAt(MOUSECOORDS, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING);
 
     if (!PWINDOW)
@@ -1764,7 +1807,7 @@ ActionResult Actions::mouse(const std::string& action) {
     if (!Fullscreen::controller()->isFullscreen(PWINDOW) && mode == MBIND_MOVE && PWINDOW->presentation().checkInputOnDecorations(INPUT_TYPE_DRAG_START, MOUSECOORDS))
         return {};
 
-    g_layoutManager->beginDragTarget(PWINDOW->layoutTarget(), mode);
+    Layout::mgr()->beginDragTarget(PWINDOW->layoutTarget(), mode);
     return {};
 }
 
@@ -1790,7 +1833,11 @@ ActionResult Actions::cycleNext(const bool next, std::optional<bool> onlyTiled, 
     auto window = xtract(w);
 
     if (!window) {
-        const auto PWS = Desktop::focusState()->monitor()->m_activeWorkspace;
+        const auto PMONITOR = Desktop::focusState()->monitor();
+        if (!PMONITOR)
+            return actionError("No focused monitor", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
+
+        const auto PWS = PMONITOR->m_activeWorkspace;
         if (PWS && PWS->getWindowCount() > 0) {
             const auto PFIRST = PWS->getFirstWindow();
             switchToWindow(PFIRST);

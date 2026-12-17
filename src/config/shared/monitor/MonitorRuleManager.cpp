@@ -5,8 +5,8 @@
 #include "../../../output/Monitor.hpp"
 #include "../../../Compositor.hpp"
 #include "../../../event/EventBus.hpp"
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../state/MonitorLayoutController.hpp"
 #include "../../../state/MonitorState.hpp"
 
@@ -16,7 +16,7 @@
 using namespace Config;
 
 UP<CMonitorRuleManager>& Config::monitorRuleMgr() {
-    static UP<CMonitorRuleManager> p = makeUnique<CMonitorRuleManager>();
+    static UP<CMonitorRuleManager> p;
     return p;
 }
 

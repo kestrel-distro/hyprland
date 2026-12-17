@@ -14,17 +14,17 @@
 #include "config/shared/inotify/ConfigWatcher.hpp"
 #include "config/shared/monitor/MonitorRuleManager.hpp"
 #include "pointer/cursor/CursorManager.hpp"
-#include "managers/TokenManager.hpp"
+#include "token/TokenManager.hpp"
 #include "pointer/PointerManager.hpp"
-#include "managers/SeatManager.hpp"
-#include "managers/VersionKeeperManager.hpp"
-#include "managers/DonationNagManager.hpp"
-#include "managers/ANRManager.hpp"
-#include "managers/eventLoop/EventLoopManager.hpp"
-#include "managers/permissions/DynamicPermissionManager.hpp"
+#include "seat/SeatManager.hpp"
+#include "nag/VersionKeeperManager.hpp"
+#include "nag/DonationNagManager.hpp"
+#include "anr/ANRManager.hpp"
+#include "eventLoop/EventLoopManager.hpp"
+#include "permissions/DynamicPermissionManager.hpp"
 #include "state/FallbackState.hpp"
 #include "state/MonitorState.hpp"
-#include "state/WorkspaceState.hpp"
+#include "state/workspace/State.hpp"
 #include <aquamarine/output/Output.hpp>
 #include <ctime>
 #include <random>
@@ -48,16 +48,15 @@
 #include "helpers/ByteOperations.hpp"
 
 #include "keybinds/Manager.hpp"
-#include "managers/SessionLockManager.hpp"
-#include "managers/XWaylandManager.hpp"
+#include "sessionLock/SessionLockManager.hpp"
 
 #include "config/ConfigManager.hpp"
 #include "render/OpenGL.hpp"
-#include "managers/input/InputManager.hpp"
+#include "input/InputManager.hpp"
 #include "animation/AnimationManager.hpp"
 #include "ipc/s2/S2.hpp"
-#include "managers/ProtocolManager.hpp"
-#include "managers/WelcomeManager.hpp"
+#include "protocols/ProtocolManager.hpp"
+#include "nag/WelcomeManager.hpp"
 #include "render/AsyncResourceGatherer.hpp"
 #include "plugins/PluginSystem.hpp"
 #include "errorOverlay/Overlay.hpp"
@@ -66,6 +65,9 @@
 #include "i18n/Engine.hpp"
 #include "layout/LayoutManager.hpp"
 #include "event/EventBus.hpp"
+#include "hyprtoolkit/Host.hpp"
+#include "init/Managers.hpp"
+#include "render/decorations/ToolkitDecorationController.hpp"
 
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/string/VarList2.hpp>
@@ -94,12 +96,23 @@ using enum NContentType::eContentType;
 using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render::GL;
+using namespace Core;
+
+UP<CCompositor>& Core::compositor() {
+    static UP<CCompositor> p;
+    return p;
+}
 
 static int handleCritSignal(int signo, void* data) {
     LOG(Log::DEBUG, "Hyprland received signal {}", signo);
 
-    if (signo == SIGTERM || signo == SIGINT || signo == SIGKILL)
-        g_pCompositor->stopCompositor();
+    if (signo == SIGTERM || signo == SIGINT || signo == SIGKILL) {
+        // run hyprland.shutdown hooks
+        if (!Core::compositor()->m_isShuttingDown)
+            Event::bus()->m_events.exit.emit();
+
+        Core::compositor()->stopCompositor();
+    }
 
     return 0;
 }
@@ -249,7 +262,7 @@ CCompositor::CCompositor(bool onlyConfig) : m_onlyConfigVerification(onlyConfig)
         throw std::runtime_error("CCompositor() failed");
     }
 
-    Log::logger->initIS(m_instancePath);
+    Log::logger()->initIS(m_instancePath);
 
     setRandomSplash();
     bumpNofile();
@@ -286,16 +299,13 @@ static bool filterGlobals(const wl_client* client, const wl_global* global, void
     if (!PROTO::securityContext->isClientSandboxed(client))
         return true;
 
-    return !g_pProtocolManager || !g_pProtocolManager->isGlobalPrivileged(global);
+    return !PROTO::mgr() || !PROTO::mgr()->isGlobalPrivileged(global);
 }
 
 //
 void CCompositor::initServer(std::string socketName, int socketFd) {
     if (m_onlyConfigVerification) {
-        Keybinds::mgr();
-        Animation::mgr();
-        Config::initConfigManager();
-        Config::mgr()->init();
+        Managers::createForConfigVerification();
 
         std::println("\n\n======== Config parsing result:\n\n{}", Config::mgr()->verify());
         return;
@@ -317,15 +327,15 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
     }
     signal(SIGUSR1, handleUserSignal);
 
-    initManagers(STAGE_PRIORITY);
+    initManagers(eManagersInitStage::STAGE_PRIORITY);
 
-    Log::logger->initCallbacks();
+    Log::logger()->initCallbacks();
 
     // set the buffer size to 1MB to avoid disconnects due to an app hanging for a short while
     wl_display_set_default_max_buffer_size(m_wlDisplay, 1_MB);
 
     Aquamarine::SBackendOptions           options{};
-    SP<Hyprutils::CLI::CLoggerConnection> conn = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger->hu());
+    SP<Hyprutils::CLI::CLoggerConnection> conn = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger()->hu());
     conn->setLogLevel(Log::DEBUG);
     conn->setName("aquamarine");
     options.logConnection = std::move(conn);
@@ -442,11 +452,9 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
         m_desktopEnvSet = true;
     }
 
-    initManagers(STAGE_BASICINIT);
+    initManagers(eManagersInitStage::STAGE_NORMAL);
 
-    initManagers(STAGE_LATE);
-
-    m_listeners.lock = g_pSessionLockManager->m_events.lock.listen([this] {
+    m_listeners.lock = SessionLock::mgr()->m_events.lock.listen([this] {
         static int lock_count = 0;
         // lock_count used to avoid triggering condition on initial forceLock()
         if (m_startLocked && lock_count >= 1) {
@@ -458,13 +466,13 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
         writeWatchdogFd("lock");
     });
 
-    m_listeners.unlock = g_pSessionLockManager->m_events.unlock.listen([this] {
+    m_listeners.unlock = SessionLock::mgr()->m_events.unlock.listen([this] {
         m_startLocked = false;
         writeWatchdogFd("unlock");
     });
 
     if (m_startLocked) {
-        g_pSessionLockManager->forceLock();
+        SessionLock::mgr()->forceLock();
 
         if (!m_startLockedCommand.empty())
             Config::Supplementary::executor()->spawn(m_startLockedCommand);
@@ -487,35 +495,35 @@ void CCompositor::initAllSignals() {
 
     m_aqBackend->events.newPointer.listenStatic([](const SP<Aquamarine::IPointer>& dev) {
         LOG(Log::DEBUG, "New aquamarine pointer with name {}", dev->getName());
-        g_pInputManager->newMouse(dev);
-        g_pInputManager->updateCapabilities();
+        Input::mgr()->newMouse(dev);
+        Input::mgr()->updateCapabilities();
     });
 
     m_aqBackend->events.newKeyboard.listenStatic([](const SP<Aquamarine::IKeyboard>& dev) {
         LOG(Log::DEBUG, "New aquamarine keyboard with name {}", dev->getName());
-        g_pInputManager->newKeyboard(dev);
-        g_pInputManager->updateCapabilities();
+        Input::mgr()->newKeyboard(dev);
+        Input::mgr()->updateCapabilities();
     });
 
     m_aqBackend->events.newTouch.listenStatic([](const SP<Aquamarine::ITouch>& dev) {
         LOG(Log::DEBUG, "New aquamarine touch with name {}", dev->getName());
-        g_pInputManager->newTouchDevice(dev);
-        g_pInputManager->updateCapabilities();
+        Input::mgr()->newTouchDevice(dev);
+        Input::mgr()->updateCapabilities();
     });
 
     m_aqBackend->events.newSwitch.listenStatic([](const SP<Aquamarine::ISwitch>& dev) {
         LOG(Log::DEBUG, "New aquamarine switch with name {}", dev->getName());
-        g_pInputManager->newSwitch(dev);
+        Input::mgr()->newSwitch(dev);
     });
 
     m_aqBackend->events.newTablet.listenStatic([](const SP<Aquamarine::ITablet>& dev) {
         LOG(Log::DEBUG, "New aquamarine tablet with name {}", dev->getName());
-        g_pInputManager->newTablet(dev);
+        Input::mgr()->newTablet(dev);
     });
 
     m_aqBackend->events.newTabletPad.listenStatic([](const SP<Aquamarine::ITabletPad>& dev) {
         LOG(Log::DEBUG, "New aquamarine tablet pad with name {}", dev->getName());
-        g_pInputManager->newTabletPad(dev);
+        Input::mgr()->newTabletPad(dev);
     });
 
     if (m_aqBackend->hasSession()) {
@@ -531,6 +539,7 @@ void CCompositor::initAllSignals() {
 
                 for (auto const& m : State::monitorState()->monitors()) {
                     m->m_activeMonitorRule = {}; // rules were lost
+                    Render::renderer()->damageMonitor(m);
                 }
 
                 Config::monitorRuleMgr()->scheduleReload();
@@ -562,9 +571,13 @@ void CCompositor::cleanEnvironment() {
 
     if (shouldManageSdEnv()) {
 #ifdef USES_SYSTEMD
-        if (m_sdSessionTarget)
-            // stopping hyprland-session doesn't wait for dependent services; this does
-            Config::Supplementary::executor()->spawn("systemctl --user stop graphical-session.target");
+        if (m_sdSessionTarget) {
+            // stopping hyprland-session doesn't wait for dependent services; this does.
+            // wait for it, so session services can exit before their wayland clients are destroyed,
+            // but don't let a stuck service block our exit
+            if (!Config::Supplementary::executor()->spawnRawSync("systemctl --user stop graphical-session.target", std::chrono::seconds(5)))
+                LOG(Log::WARN, "Timed out waiting for graphical-session.target to stop");
+        }
 #endif
         const auto CMD =
 #ifdef USES_SYSTEMD
@@ -610,12 +623,12 @@ void CCompositor::cleanup() {
 
     cleanEnvironment();
 
-    if (g_pHyprRenderer)
-        g_pHyprRenderer->context().m_pass.clear();
+    if (Render::renderer())
+        Render::renderer()->context().m_pass.clear();
 
     // unload all remaining plugins while the compositor is
     // still in a normal working state.
-    g_pPluginSystem->unloadAllPlugins();
+    Plugins::system()->unloadAllPlugins();
 
     State::Workspace::state()->clear();
     Desktop::windowState()->clear();
@@ -624,47 +637,25 @@ void CCompositor::cleanup() {
     Desktop::otherViewState()->clear();
 
     for (auto const& m : State::monitorState()->monitors()) {
-        g_pHyprOpenGL->destroyMonitorResources(m);
+        Render::GL::gl()->destroyMonitorResources(m);
     }
 
-    g_pXWayland.reset();
+    XWayland::xwayland().reset();
 
-    wl_display_destroy_clients(g_pCompositor->m_wlDisplay);
+    wl_display_destroy_clients(Core::compositor()->m_wlDisplay);
 
     State::monitorState()->finish();
-    State::fallbackState().reset();
-    State::monitorState().reset();
 
     removeAllSignals();
 
-    g_pInputManager.reset();
-    g_pDynamicPermissionManager.reset();
-    g_pDecorationPositioner.reset();
-    Pointer::Cursor::mgr().reset();
-    g_pPluginSystem.reset();
-    Notification::overlay().reset();
-    Debug::overlay().reset();
-    IPC::Socket2::sock().reset();
-    g_pSessionLockManager.reset();
-    g_pHyprRenderer.reset();
-    g_pProtocolManager.reset();
-    g_pHyprOpenGL.reset();
-    Render::g_pShaderLoader.reset();
-    Keybinds::mgr().reset();
-    Config::mgr().reset();
-    g_layoutManager.reset();
-    ErrorOverlay::overlay().reset();
-    g_pXWaylandManager.reset();
-    Pointer::mgr().reset();
-    g_pSeatManager.reset();
-    IPC::Socket1::sock().reset();
-    g_pEventLoopManager.reset();
-    g_pVersionKeeperMgr.reset();
-    g_pDonationNagManager.reset();
-    g_pWelcomeManager.reset();
-    g_pANRManager.reset();
-    Config::watcher().reset();
-    g_pAsyncResourceGatherer.reset();
+    // undoes the init() from initManagers(), while the renderer is still alive
+    Toolkit::host()->destroy();
+
+    Managers::destroyAll();
+
+#ifndef NO_XWAYLAND
+    unsetenv("DISPLAY");
+#endif
 
     if (m_aqBackend)
         m_aqBackend.reset();
@@ -677,124 +668,11 @@ void CCompositor::cleanup() {
 }
 
 void CCompositor::initManagers(eManagersInitStage stage) {
-    switch (stage) {
-        case STAGE_PRIORITY: {
-            LOG(Log::DEBUG, "Creating the EventLoopManager!");
-            g_pEventLoopManager = makeUnique<CEventLoopManager>(m_wlDisplay, m_wlEventLoop);
+    Managers::create(stage);
 
-            LOG(Log::DEBUG, "Creating the KeybindManager!");
-            Keybinds::mgr();
-
-            LOG(Log::DEBUG, "Creating the AnimationManager!");
-            Animation::mgr();
-
-            LOG(Log::DEBUG, "Creating the DynamicPermissionManager!");
-            g_pDynamicPermissionManager = makeUnique<CDynamicPermissionManager>();
-
-            LOG(Log::DEBUG, "Creating the MonitorState!");
-            State::monitorState();
-
-            LOG(Log::DEBUG, "Creating the WorkspaceState!");
-            State::Workspace::state();
-
-            LOG(Log::DEBUG, "Creating the ConfigManager!");
-            if (!Config::initConfigManager())
-                exit(1);
-
-            LOG(Log::DEBUG, "Creating the Error Overlay!");
-            ErrorOverlay::overlay();
-
-            LOG(Log::DEBUG, "Creating the LayoutManager!");
-            g_layoutManager = makeUnique<Layout::CLayoutManager>();
-
-            LOG(Log::DEBUG, "Creating the TokenManager!");
-            g_pTokenManager = makeUnique<CTokenManager>();
-
-            IPC::Socket2::sock();
-
-            // create executor
-            Config::Supplementary::executor();
-
-            Config::mgr()->init();
-
-            LOG(Log::DEBUG, "Creating the PointerManager!");
-            Pointer::mgr() = makeUnique<Pointer::CPointerManager>();
-
-            LOG(Log::DEBUG, "Creating the AsyncResourceGatherer!");
-            g_pAsyncResourceGatherer = makeUnique<Hyprgraphics::CAsyncResourceGatherer>();
-        } break;
-        case STAGE_BASICINIT: {
-            LOG(Log::DEBUG, "Creating the CHyprOpenGLImpl!");
-            g_pHyprOpenGL = makeUnique<CHyprOpenGLImpl>();
-
-            LOG(Log::DEBUG, "Creating the HyprRenderer!");
-            g_pHyprRenderer = makeUnique<CHyprGLRenderer>();
-
-            LOG(Log::DEBUG, "Creating the ProtocolManager!");
-            g_pProtocolManager = makeUnique<CProtocolManager>();
-
-            LOG(Log::DEBUG, "Creating the SeatManager!");
-            g_pSeatManager = makeUnique<CSeatManager>();
-
-            LOG(Log::DEBUG, "Creating the SessionLockManager!");
-            g_pSessionLockManager = makeUnique<CSessionLockManager>();
-
-            // init focus state els
-            Desktop::History::windowTracker();
-            Desktop::History::workspaceTracker();
-
-            // init states
-            Desktop::windowState();
-            Desktop::layerState();
-            Desktop::fadingOutState();
-            Desktop::otherViewState();
-            Desktop::viewState();
-            State::fallbackState();
-
-        } break;
-        case STAGE_LATE: {
-            LOG(Log::DEBUG, "Creating Socket1");
-            IPC::Socket1::sock() = makeUnique<IPC::Socket1::CSocket1>();
-
-            LOG(Log::DEBUG, "Creating the InputManager!");
-            g_pInputManager = makeUnique<CInputManager>();
-
-            LOG(Log::DEBUG, "Creating the XWaylandManager!");
-            g_pXWaylandManager = makeUnique<CHyprXWaylandManager>();
-
-            LOG(Log::DEBUG, "Creating the Debug Overlay!");
-            Debug::overlay();
-
-            LOG(Log::DEBUG, "Creating the NotificationOverlay!");
-            Notification::overlay();
-
-            LOG(Log::DEBUG, "Creating the PluginSystem!");
-            g_pPluginSystem = makeUnique<CPluginSystem>();
-            Config::mgr()->handlePluginLoads();
-
-            LOG(Log::DEBUG, "Creating the DecorationPositioner!");
-            g_pDecorationPositioner = makeUnique<CDecorationPositioner>();
-
-            LOG(Log::DEBUG, "Creating the CursorManager!");
-            Pointer::Cursor::mgr() = makeUnique<Pointer::Cursor::CCursorManager>();
-
-            LOG(Log::DEBUG, "Creating the VersionKeeper!");
-            g_pVersionKeeperMgr = makeUnique<CVersionKeeperManager>();
-
-            LOG(Log::DEBUG, "Creating the DonationNag!");
-            g_pDonationNagManager = makeUnique<CDonationNagManager>();
-
-            LOG(Log::DEBUG, "Creating the WelcomeManager!");
-            g_pWelcomeManager = makeUnique<CWelcomeManager>();
-
-            LOG(Log::DEBUG, "Creating the ANRManager!");
-            g_pANRManager = makeUnique<CANRManager>();
-
-            LOG(Log::DEBUG, "Starting XWayland");
-            g_pXWayland = makeUnique<CXWayland>(g_pCompositor->m_wantsXwayland);
-        } break;
-        default: UNREACHABLE();
-    }
+    // the host exists from the start for the config, but its backend needs the renderer
+    if (stage == eManagersInitStage::STAGE_NORMAL)
+        Toolkit::host()->init();
 }
 
 void CCompositor::createLockFile() {
@@ -838,7 +716,7 @@ void CCompositor::startCompositor() {
 
     LOG(Log::DEBUG, "Running on WAYLAND_DISPLAY: {}", m_wlDisplaySocket);
 
-    g_pHyprRenderer->setCursorFromName("left_ptr");
+    Render::renderer()->setCursorFromName("left_ptr");
 
 #ifdef USES_SYSTEMD
     if (NSystemd::sdBooted() > 0) {
@@ -860,57 +738,7 @@ void CCompositor::startCompositor() {
 
     // This blocks until we are done.
     LOG(Log::DEBUG, "Hyprland is ready, running the event loop!");
-    g_pEventLoopManager->enterLoop();
-}
-
-// returns a delta
-Vector2D CCompositor::parseWindowVectorArgsRelative(const std::string& args, const Vector2D& relativeTo) {
-    if (!args.contains(' ') && !args.contains('\t'))
-        return relativeTo;
-
-    const auto PMONITOR = Desktop::focusState()->monitor();
-
-    bool       xIsPercent = false;
-    bool       yIsPercent = false;
-    bool       isExact    = false;
-
-    CVarList2  varList(std::string{args}, 0, 's', true);
-    auto       x = varList[0];
-    auto       y = varList[1];
-
-    if (x == "exact") {
-        x       = varList[1];
-        y       = varList[2];
-        isExact = true;
-    }
-
-    if (x.contains('%')) {
-        xIsPercent = true;
-        x          = x.substr(0, x.length() - 1);
-    }
-
-    if (y.contains('%')) {
-        yIsPercent = true;
-        y          = y.substr(0, y.length() - 1);
-    }
-
-    if (!isNumber2(x) || !isNumber2(y)) {
-        LOG(Log::ERR, "parseWindowVectorArgsRelative: args not numbers");
-        return relativeTo;
-    }
-
-    int X = 0;
-    int Y = 0;
-
-    if (isExact) {
-        X = xIsPercent ? *strToNumber<float>(x) * 0.01 * PMONITOR->m_size.x : *strToNumber<int64_t>(x);
-        Y = yIsPercent ? *strToNumber<float>(y) * 0.01 * PMONITOR->m_size.y : *strToNumber<int64_t>(y);
-    } else {
-        X = xIsPercent ? (*strToNumber<float>(x) * 0.01 * relativeTo.x) + relativeTo.x : *strToNumber<int64_t>(x) + relativeTo.x;
-        Y = yIsPercent ? (*strToNumber<float>(y) * 0.01 * relativeTo.y) + relativeTo.y : *strToNumber<int64_t>(y) + relativeTo.y;
-    }
-
-    return Vector2D(X, Y);
+    EventLoop::mgr()->enterLoop();
 }
 
 void CCompositor::performUserChecks() {
@@ -932,8 +760,8 @@ void CCompositor::performUserChecks() {
             Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_GUIUTILS), CHyprColor{}, 15000, ICON_WARNING);
     }
 
-    if (g_pHyprRenderer->m_failedAssetsNo > 0) {
-        Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_FAILED_ASSETS, {{"count", std::to_string(g_pHyprRenderer->m_failedAssetsNo)}}),
+    if (Render::renderer()->m_failedAssetsNo > 0) {
+        Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_FAILED_ASSETS, {{"count", std::to_string(Render::renderer()->m_failedAssetsNo)}}),
                                                  CHyprColor{1.0, 0.1, 0.1, 1.0}, 15000, ICON_ERROR);
     }
 
@@ -945,7 +773,7 @@ void CCompositor::performUserChecks() {
     if (!m_watchdogWriteFd.isValid() && !*PNOWATCHDOG)
         Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_WATCHDOG), CHyprColor{1.0, 0.1, 0.1, 1.0}, 15000, ICON_WARNING);
 
-    if (!g_pHyprRenderer->fp16Supported())
+    if (!Render::renderer()->fp16Supported())
         Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_NO_FP16), CHyprColor{}, 12000, ICON_WARNING);
 
     if (m_safeMode)

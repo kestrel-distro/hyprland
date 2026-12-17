@@ -14,7 +14,7 @@
 #include "../types/DMABuffer.hpp"
 #include "../../render/Renderer.hpp"
 #include "config/ConfigValue.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../state/MonitorState.hpp"
 #include "protocols/types/SurfaceRole.hpp"
 #include "render/Texture.hpp"
@@ -666,7 +666,7 @@ void CWLSurfaceResource::drainSyncFds(WP<SSurfaceState> state, eLockReason reaso
     if (!fds.empty()) {
         auto fd = std::move(fds.front());
         fds.erase(fds.begin());
-        auto waiter = g_pEventLoopManager->doOnReadable(std::move(fd), [this, surf = m_self, state, reason]() {
+        auto waiter = EventLoop::mgr()->doOnReadable(std::move(fd), [this, surf = m_self, state, reason]() {
             if (!surf || !state)
                 return;
 
@@ -737,7 +737,7 @@ PImageDescription CWLSurfaceResource::getPreferredImageDescription() {
     const auto        WINDOW     = m_hlSurface ? Desktop::View::CWindow::fromView(m_hlSurface->view()) : nullptr;
 
     if (*PFORCE_HDR == 1 || (*PFORCE_HDR == 2 && m_hlSurface && WINDOW && WINDOW->metadata().appID() == "gamescope"))
-        return g_pCompositor->getHDRImageDescription();
+        return Core::compositor()->getHDRImageDescription();
 
     auto parent = m_self;
     if (parent->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
@@ -751,7 +751,7 @@ PImageDescription CWLSurfaceResource::getPreferredImageDescription() {
         monitor = WINDOW->m_monitor;
 
     if (!monitor)
-        return g_pCompositor->getPreferredImageDescription();
+        return Core::compositor()->getPreferredImageDescription();
 
     // auto HDR only switches once a fullscreen client submits HDR content, so offer it the description it would switch to
     return monitor->getAutoHDRImageDescription(parent.lock()).value_or(monitor->m_imageDescription);
